@@ -1,0 +1,6 @@
+{
+  "name": "Viaa",
+  "description": "Viaa — Viral video template studio powered by TemplateViral API resolution, photo slot editor, and in-browser MP4 rendering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
