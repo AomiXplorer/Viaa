@@ -2,15 +2,17 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Link2 } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
+import { ThemeToggle } from './ThemeToggle';
+
+export const AOMIX_WHATSAPP_URL = 'https://whatsapp.com/channel/0029Vb8AgskLY6dCvnTjxU3c';
 
 interface TopNavProps {
   activeFilter?: 'all' | 'alight-motion' | 'capcut';
   onFilterChange?: (kind: 'all' | 'alight-motion' | 'capcut') => void;
-  onFocusResolver?: () => void;
 }
 
-export function TopNav({ activeFilter, onFilterChange, onFocusResolver }: TopNavProps) {
+export function TopNav({ activeFilter, onFilterChange }: TopNavProps) {
   const pathname = usePathname();
   const isDocs = pathname === '/docs';
 
@@ -22,45 +24,47 @@ export function TopNav({ activeFilter, onFilterChange, onFocusResolver }: TopNav
   };
 
   return (
-    <header className="sticky top-0 z-40 h-14 border-b border-white/10 bg-[#09090a]/90 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-[1380px] items-center justify-between gap-8 px-4 sm:px-6">
-        {/* Zone 1: Single text wordmark */}
+    <header className="sticky top-0 z-40 h-16 border-b border-[var(--anime-rule)] bg-[var(--anime-night)]/95 backdrop-blur-md">
+      <div className="mx-auto flex h-full max-w-[1248px] items-center justify-between gap-6 px-4 sm:px-6">
+        {/* Zone 1: Brand mark */}
         <Link
           href="/"
-          className="flex items-center gap-2 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4ff2b] rounded-md"
+          className="flex items-center gap-2.5 text-xl font-semibold tracking-tight text-[var(--anime-ink)] whitespace-nowrap shrink-0"
         >
-          <span
-            aria-hidden="true"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[#d4ff2b] text-[#09090a] text-xs font-extrabold"
-          >
-            V
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/brand/aomi-mark.webp"
+            alt=""
+            width={34}
+            height={34}
+            className="h-8 w-8 object-contain"
+          />
           <span>viaa</span>
         </Link>
 
-        {/* Zone 2: 4 concise single-line text links */}
+        {/* Zone 2: Clean single-line navigation links */}
         <nav
-          aria-label="Main navigation"
-          className="hidden md:flex items-center gap-6 text-sm font-medium"
+          aria-label="Navigasi utama"
+          className="hidden md:flex items-center gap-7 text-sm font-semibold"
         >
           <Link
             href="/"
             onClick={(e) => handleNavFilter('all', e)}
-            className={`whitespace-nowrap shrink-0 py-1 transition-colors border-b-2 ${
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
               !isDocs && (activeFilter === 'all' || !activeFilter)
-                ? 'text-white border-[#d4ff2b]'
-                : 'text-zinc-400 border-transparent hover:text-white'
+                ? 'text-[var(--anime-accent-ink)] border-[var(--anime-accent-ink)]'
+                : 'text-[var(--anime-muted)] border-transparent hover:text-[var(--anime-ink)]'
             }`}
           >
-            All templates
+            Semua
           </Link>
           <Link
             href="/?app=alight-motion"
             onClick={(e) => handleNavFilter('alight-motion', e)}
-            className={`whitespace-nowrap shrink-0 py-1 transition-colors border-b-2 ${
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
               !isDocs && activeFilter === 'alight-motion'
-                ? 'text-white border-[#d4ff2b]'
-                : 'text-zinc-400 border-transparent hover:text-white'
+                ? 'text-[var(--anime-accent-ink)] border-[var(--anime-accent-ink)]'
+                : 'text-[var(--anime-muted)] border-transparent hover:text-[var(--anime-ink)]'
             }`}
           >
             Alight Motion
@@ -68,46 +72,39 @@ export function TopNav({ activeFilter, onFilterChange, onFocusResolver }: TopNav
           <Link
             href="/?app=capcut"
             onClick={(e) => handleNavFilter('capcut', e)}
-            className={`whitespace-nowrap shrink-0 py-1 transition-colors border-b-2 ${
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
               !isDocs && activeFilter === 'capcut'
-                ? 'text-white border-[#d4ff2b]'
-                : 'text-zinc-400 border-transparent hover:text-white'
+                ? 'text-[var(--anime-accent-ink)] border-[var(--anime-accent-ink)]'
+                : 'text-[var(--anime-muted)] border-transparent hover:text-[var(--anime-ink)]'
             }`}
           >
             CapCut
           </Link>
           <Link
             href="/docs"
-            className={`whitespace-nowrap shrink-0 py-1 transition-colors border-b-2 ${
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
               isDocs
-                ? 'text-white border-[#d4ff2b]'
-                : 'text-zinc-400 border-transparent hover:text-white'
+                ? 'text-[var(--anime-accent-ink)] border-[var(--anime-accent-ink)]'
+                : 'text-[var(--anime-muted)] border-transparent hover:text-[var(--anime-ink)]'
             }`}
           >
-            API Architecture
+            API
           </Link>
         </nav>
 
-        {/* Zone 3: 1 primary action */}
-        <div className="flex items-center shrink-0">
-          {onFocusResolver ? (
-            <button
-              type="button"
-              onClick={onFocusResolver}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#d4ff2b] px-4 py-2 text-xs font-semibold text-[#09090a] hover:bg-[#e1ff66] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Paste link</span>
-            </button>
-          ) : (
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 rounded-lg bg-[#d4ff2b] px-4 py-2 text-xs font-semibold text-[#09090a] hover:bg-[#e1ff66] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Studio</span>
-            </Link>
-          )}
+        {/* Zone 3: Theme switcher + AomiX credit button */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <ThemeToggle />
+          <a
+            href={AOMIX_WHATSAPP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Credit AomiX — Buka saluran WhatsApp"
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--anime-mint)] border border-[var(--anime-mint)] px-3.5 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] hover:border-[var(--anime-mint-hover)] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>AomiX</span>
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
         </div>
       </div>
     </header>

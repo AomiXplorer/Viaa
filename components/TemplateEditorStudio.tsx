@@ -46,6 +46,7 @@ import {
   getAvailableResolutions,
   loadReferenceAmEngine,
   loadReferenceCapCutEngine,
+  type AmLiveSession,
 } from '@/lib/api/renderClient';
 import {
   clearRenderJobState,
@@ -104,16 +105,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
 
   // Live preview playback state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const amSessionRef = useRef<{
-    durationUs: number;
-    play: () => void;
-    pause: () => void;
-    seek: (us: number) => Promise<void>;
-    isPlaying: () => boolean;
-    setAudioState?: (v: number, m: boolean) => void;
-    updateSlots?: (m: Map<string, unknown>) => Promise<void>;
-    dispose: () => Promise<void> | void;
-  } | null>(null);
+  const amSessionRef = useRef<AmLiveSession | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewFallbackVideo, setPreviewFallbackVideo] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -130,9 +122,23 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   const [recoveredNotice, setRecoveredNotice] = useState<string | null>(null);
   const [downloadInfo, setDownloadInfo] = useState<DownloadableVideoInfo | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
-  const exportPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Throttle refs to prevent main-thread lag during mobile export
+  const lastUiProgressAtRef = useRef(0);
+  const lastPhaseRef = useRef<RenderPhase | null>(null);
+  const lastPersistAtRef = useRef(0);
 
   const batchFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Close export modal with Escape
+  useEffect(() => {
+    if (!exportSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [exportSheetOpen]);
 
   // Cleanup object URLs & active session on unmount
   useEffect(() => {
@@ -163,9 +169,9 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         saved.phase === 'encoding'
       ) {
         setRecoveredNotice(
-          `Previous render job ${saved.jobId ? `(${saved.jobId.slice(0, 8)}…) ` : ''}was interrupted by page refresh. Your editor settings remain intact—click Export MP4 to restart rendering.`,
+          'Proses ekspor sebelumnya terhenti saat halaman dimuat ulang. Klik Export MP4 untuk mengulang.',
         );
-        saveRenderJobState({ ...saved, phase: 'failed', error: 'Interrupted by page refresh' });
+        saveRenderJobState({ ...saved, phase: 'failed', error: 'Terhenti saat halaman dimuat ulang' });
       } else {
         setRenderState(saved);
       }
@@ -196,7 +202,6 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         const dur = Math.round((j.meta?.duration_s || m.duration_s || 15) * 1e6);
         setDurationUs(dur);
 
-        // Initialize FPS & resolution options from template metadata
         const srcFps = Math.max(24, Math.min(60, Math.round(j.meta?.fps || 30)));
         setSelectedFps(srcFps >= 50 ? 60 : 30);
         const resOpts = getAvailableResolutions(
@@ -207,7 +212,6 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         const defaultRes = resOpts.find((o) => o.shortEdge === 1080) || resOpts[0];
         if (defaultRes) setSelectedShortEdge(defaultRes.shortEdge);
 
-        // Restore persisted text overrides if any
         const snapshot = loadEditorSnapshot(templateId);
         const initTexts = new Map<string, string>();
         for (const t of j.texts || []) {
@@ -215,7 +219,6 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         }
         setTextOverrides(initTexts);
 
-        // Fetch default thumbnail URLs for each slot
         const thumbMap = new Map<string, string>();
         const blobMap = new Map<string, Blob>();
         await Promise.all(
@@ -246,9 +249,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         }
       } catch (err) {
         if (!cancelled) {
-          setLoadError(
-            err instanceof Error ? err.message : 'Failed to load template project.',
-          );
+          setLoadError(err instanceof Error ? err.message : 'Gagal memuat template.');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -310,7 +311,6 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           await session.seek(0).catch(() => {});
           if (!disposed) setPreviewReady(true);
         } else {
-          // For CapCut templates, probe VESDK availability; fallback cleanly to preview MP4 if WASM restricted
           const ccEngine = await loadReferenceCapCutEngine();
           const engine = await ccEngine.loadEngine({ canvas });
           const session = await ccEngine.openDraft(engine, job.draft || {}, {
@@ -330,6 +330,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             pause: () => session.preview.pause(),
             seek: (us: number) => session.preview.seekTime(us),
             isPlaying: () => session.preview.state === 1,
+            setSize: () => {},
             dispose: () => session.destroy(),
           };
           setDurationUs(session.durationUs);
@@ -426,7 +427,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         return next;
       });
     } catch (err) {
-      setEditorError(err instanceof Error ? err.message : 'Failed to load photo.');
+      setEditorError(err instanceof Error ? err.message : 'Gagal memuat foto.');
     } finally {
       setUploadingSlotKey(null);
     }
@@ -479,7 +480,6 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
     setEditorError(null);
     const existing = slotFiles.get(slot.key);
     if (existing) {
-      // Probe orig dimensions safely
       const bmp = await createImageBitmap(existing.origBlob);
       const entry = { ...existing, width: bmp.width, height: bmp.height };
       bmp.close();
@@ -487,10 +487,9 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       return;
     }
 
-    // Allow cropping even the default slot photo
     const defBlob = defaultBlobs.get(slot.key);
     if (!defBlob) {
-      setEditorError(`Upload a photo to Slot ${index + 1} first before cropping.`);
+      setEditorError(`Upload foto ke Slot ${index + 1} terlebih dahulu.`);
       return;
     }
     const bmp = await createImageBitmap(defBlob);
@@ -581,8 +580,14 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       setPlaying(false);
     }
 
+    // Yield one frame so the export sheet closes cleanly before starting GPU work
+    await new Promise((r) => setTimeout(r, 24));
+
     const ctrl = new AbortController();
     exportAbortRef.current = ctrl;
+    lastUiProgressAtRef.current = 0;
+    lastPhaseRef.current = 'registering';
+    lastPersistAtRef.current = Date.now();
 
     const initialRender: RenderJobState = {
       jobId: null,
@@ -591,7 +596,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       engine: isAlightMotionJob(job) ? 'am' : 'capcut',
       phase: 'registering',
       progress: null,
-      stageLabel: 'Submitting export request to reference API…',
+      stageLabel: 'Menyiapkan ekspor…',
       width: exportConfig.outW,
       height: exportConfig.outH,
       fps: exportConfig.outFps,
@@ -612,6 +617,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         textOverrides,
         config: exportConfig,
         signal: ctrl.signal,
+        amSession: isAlightMotionJob(job) ? amSessionRef.current : null,
         callbacks: {
           onJobRegistered: (id) => {
             setRenderState((prev) => {
@@ -622,6 +628,15 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             });
           },
           onProgress: (phase: RenderPhase, pct: number | null, label: string) => {
+            const now = performance.now();
+            const phaseChanged = phase !== lastPhaseRef.current;
+            // Throttle React state updates (~5fps) so touch scroll & navigation never lag on mobile
+            if (!phaseChanged && now - lastUiProgressAtRef.current < 200) {
+              return;
+            }
+            lastUiProgressAtRef.current = now;
+            lastPhaseRef.current = phase;
+
             setRenderState((prev) => {
               if (!prev) return prev;
               const next: RenderJobState = {
@@ -630,19 +645,13 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 progress: pct,
                 stageLabel: label,
               };
-              saveRenderJobState(next);
+              const wallNow = Date.now();
+              if (phaseChanged || wallNow - lastPersistAtRef.current >= 2500) {
+                lastPersistAtRef.current = wallNow;
+                saveRenderJobState(next);
+              }
               return next;
             });
-          },
-          onPreviewFrame: (srcCanvas) => {
-            const target = exportPreviewCanvasRef.current;
-            if (!target) return;
-            if (target.width !== srcCanvas.width || target.height !== srcCanvas.height) {
-              target.width = srcCanvas.width;
-              target.height = srcCanvas.height;
-            }
-            const ctx = target.getContext('2d');
-            ctx?.drawImage(srcCanvas, 0, 0);
           },
         },
       });
@@ -655,7 +664,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           jobId: jobId ?? prev?.jobId ?? null,
           phase: 'completed',
           progress: 100,
-          stageLabel: 'MP4 export complete',
+          stageLabel: 'Video siap diunduh',
           completedAt: Date.now(),
           videoUrl: dl.objectUrl,
           fileSizeBytes: dl.sizeBytes,
@@ -668,12 +677,12 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         ctrl.signal.aborted || (err instanceof Error && err.name === 'AbortError');
       const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       const errMsg = isAbort
-        ? 'Export was cancelled.'
+        ? 'Ekspor dibatalkan.'
         : isOffline
-          ? 'Internet connection lost while loading assets.'
+          ? 'Koneksi terputus saat memuat aset.'
           : err instanceof Error
             ? err.message
-            : 'Rendering failed.';
+            : 'Gagal merender video.';
 
       setRenderState((prev) => {
         const failed: RenderJobState = {
@@ -708,14 +717,14 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   const handleToggleMute = () => {
     const nextMuted = !muted;
     setMuted(nextMuted);
-    amSessionRef.current?.setAudioState?.(volume * volume, nextMuted);
+    amSessionRef.current?.setAudioState?.({ volume: volume * volume, muted: nextMuted });
   };
 
   const handleVolumeChange = (val: number) => {
     setVolume(val);
-    const nextMuted = val === 0 ? true : false;
+    const nextMuted = val === 0;
     if (val > 0 && muted) setMuted(false);
-    amSessionRef.current?.setAudioState?.(val * val, nextMuted);
+    amSessionRef.current?.setAudioState?.({ volume: val * val, muted: nextMuted });
   };
 
   const slots = job?.slots || [];
@@ -729,11 +738,11 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   if (loading) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-16 text-center">
-        <Loader2 className="mx-auto h-8 w-8 animate-spin text-[#d4ff2b]" aria-hidden="true" />
-        <p className="mt-4 text-sm font-medium text-white">
-          Loading template project from reference API…
-        </p>
-        <p className="mt-1 text-xs text-zinc-400 font-mono">Template #{templateId}</p>
+        <Loader2
+          className="mx-auto h-8 w-8 animate-spin text-[var(--anime-accent-ink)]"
+          aria-hidden="true"
+        />
+        <p className="mt-4 text-sm font-semibold text-[var(--anime-ink)]">Memuat template…</p>
       </div>
     );
   }
@@ -741,19 +750,21 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   if (loadError || !meta || !job) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16">
-        <div className="rounded-2xl border border-red-500/30 bg-[#121215] p-6 text-center">
-          <AlertCircle className="mx-auto h-8 w-8 text-red-400" aria-hidden="true" />
-          <h2 className="mt-3 text-base font-semibold text-white">Template Unavailable</h2>
-          <p className="mt-1.5 text-sm text-zinc-300">
-            {loadError || 'Unable to load template metadata.'}
+        <div className="rounded-xl border border-[var(--anime-error)]/40 bg-[var(--anime-error-wash)] p-6 text-center">
+          <AlertCircle className="mx-auto h-8 w-8 text-[var(--anime-error)]" aria-hidden="true" />
+          <h2 className="mt-3 text-base font-semibold text-[var(--anime-ink)]">
+            Template Tidak Tersedia
+          </h2>
+          <p className="mt-1.5 text-sm text-[var(--anime-error)]">
+            {loadError || 'Gagal memuat data template.'}
           </p>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="mt-5 rounded-lg bg-[#d4ff2b] px-4 py-2 text-xs font-semibold text-[#09090a] cursor-pointer"
+              className="mt-5 min-h-[40px] rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] cursor-pointer"
             >
-              Back to templates
+              Kembali
             </button>
           )}
         </div>
@@ -762,150 +773,63 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   }
 
   return (
-    <div className="mx-auto max-w-[1320px] px-4 sm:px-6 py-6">
+    <div className="mx-auto max-w-[1248px] px-4 sm:px-6 py-6">
       {/* Studio Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[var(--anime-rule)]">
         <div className="flex items-center gap-3 min-w-0">
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close editor"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-[#121215] text-zinc-300 hover:text-white cursor-pointer shrink-0"
+              aria-label="Tutup editor"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] text-[var(--anime-muted)] hover:text-[var(--anime-ink)] cursor-pointer shrink-0"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-bold text-white truncate">
+            <h1 className="text-base sm:text-lg font-semibold text-[var(--anime-ink)] truncate">
               {meta.title}
             </h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--anime-muted)] font-mono tabular-nums">
               <span>{isAlightMotionJob(job) ? 'Alight Motion' : 'CapCut'}</span>
               <span aria-hidden="true">·</span>
               <span>{meta.ratio}</span>
               <span aria-hidden="true">·</span>
-              <span>
-                {job.meta?.width || meta.width}×{job.meta?.height || meta.height}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{slots.length} photos</span>
+              <span>{slots.length} foto</span>
             </div>
           </div>
         </div>
 
-        <div className="relative flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            disabled={isRendering}
-            onClick={() => setExportSheetOpen((o) => !o)}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#d4ff2b] px-5 py-2.5 text-xs font-semibold text-[#09090a] hover:bg-[#e1ff66] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isRendering ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                <span>
-                  {renderState?.progress !== null && renderState?.progress !== undefined
-                    ? `Rendering ${renderState.progress.toFixed(0)}%`
-                    : 'Rendering…'}
-                </span>
-              </>
-            ) : (
-              <>
-                <Film className="h-4 w-4" aria-hidden="true" />
-                <span>Export MP4</span>
-              </>
-            )}
-          </button>
-
-          {/* Export Settings Popover */}
-          {exportSheetOpen && exportConfig && (
-            <div
-              role="dialog"
-              aria-label="Export settings"
-              className="absolute right-0 top-full mt-2 z-30 w-80 rounded-2xl border border-white/14 bg-[#141418] p-4 shadow-2xl"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                <h2 className="text-sm font-semibold text-white">Export MP4</h2>
-                <button
-                  type="button"
-                  onClick={() => setExportSheetOpen(false)}
-                  aria-label="Close export settings"
-                  className="text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="mt-3 space-y-4">
-                {resolutionOptions.length > 0 && (
-                  <div>
-                    <p className="text-xs font-medium text-zinc-400 mb-2">Resolution</p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {resolutionOptions.map((opt) => (
-                        <button
-                          key={opt.shortEdge}
-                          type="button"
-                          onClick={() => setSelectedShortEdge(opt.shortEdge)}
-                          className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                            selectedShortEdge === opt.shortEdge
-                              ? 'border-[#d4ff2b] bg-[#d4ff2b]/10 text-white'
-                              : 'border-white/10 bg-[#09090a] text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          <div className="font-semibold">{opt.label}</div>
-                          <div className="font-mono text-[11px] opacity-75 tabular-nums">
-                            {opt.width}×{opt.height}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <p className="text-xs font-medium text-zinc-400 mb-2">Frame rate</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[30, 60].map((fpsVal) => (
-                      <button
-                        key={fpsVal}
-                        type="button"
-                        onClick={() => setSelectedFps(fpsVal)}
-                        className={`rounded-lg border px-3 py-2 text-xs font-mono tabular-nums transition-colors cursor-pointer ${
-                          selectedFps === fpsVal
-                            ? 'border-[#d4ff2b] bg-[#d4ff2b]/10 text-white font-semibold'
-                            : 'border-white/10 bg-[#09090a] text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        {fpsVal} fps
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs text-zinc-400 pt-2 border-t border-white/10 font-mono tabular-nums">
-                  <span>Estimated size</span>
-                  <span className="text-white">{exportConfig.estLabel}</span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void handleStartExport()}
-                  className="w-full rounded-lg bg-[#d4ff2b] py-2.5 text-xs font-semibold text-[#09090a] hover:bg-[#e1ff66] cursor-pointer"
-                >
-                  Start Render
-                </button>
-              </div>
-            </div>
+        <button
+          type="button"
+          disabled={isRendering}
+          onClick={() => setExportSheetOpen(true)}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[var(--anime-mint)] px-5 py-2.5 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {isRendering ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span>
+                {renderState?.progress !== null && renderState?.progress !== undefined
+                  ? `Merender ${renderState.progress.toFixed(0)}%`
+                  : 'Merender…'}
+              </span>
+            </>
+          ) : (
+            <>
+              <Film className="h-4 w-4" aria-hidden="true" />
+              <span>Export MP4</span>
+            </>
           )}
-        </div>
+        </button>
       </div>
 
       {/* Notices & Errors */}
       {recoveredNotice && (
         <div
           role="status"
-          className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-950/25 px-4 py-3 text-xs text-amber-200"
+          className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-paper)] px-4 py-3 text-xs text-[var(--anime-ink)]"
         >
           <span>{recoveredNotice}</span>
           <button
@@ -914,9 +838,9 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
               setRecoveredNotice(null);
               clearRenderJobState();
             }}
-            className="text-amber-300 underline cursor-pointer shrink-0"
+            className="font-semibold text-[var(--anime-accent-ink)] underline cursor-pointer shrink-0"
           >
-            Dismiss
+            Tutup
           </button>
         </div>
       )}
@@ -924,9 +848,9 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       {editorError && (
         <div
           role="alert"
-          className="mt-4 flex items-center gap-2.5 rounded-xl border border-red-500/30 bg-red-950/25 px-4 py-3 text-xs text-red-200"
+          className="mt-4 flex items-center gap-2.5 rounded-lg border border-[var(--anime-error)]/40 bg-[var(--anime-error-wash)] px-4 py-3 text-xs text-[var(--anime-error)]"
         >
-          <AlertCircle className="h-4 w-4 text-red-400 shrink-0" aria-hidden="true" />
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{editorError}</span>
         </div>
       )}
@@ -934,20 +858,20 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       {/* Main 2-column Studio Workspace */}
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Live Preview & Transport */}
-        <div className="lg:col-span-5 rounded-2xl border border-white/10 bg-[#121215] p-4">
+        <div className="lg:col-span-5 rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-4">
           <div
             style={{
               aspectRatio: `${job.meta?.width || meta.width || 9} / ${job.meta?.height || meta.height || 16}`,
               height:
                 (job.meta?.height || meta.height || 16) > (job.meta?.width || meta.width || 9)
-                  ? 'min(520px, 64vh)'
+                  ? 'min(500px, 60vh)'
                   : 'auto',
               width:
                 (job.meta?.height || meta.height || 16) > (job.meta?.width || meta.width || 9)
                   ? 'auto'
                   : '100%',
             }}
-            className="relative mx-auto flex items-center justify-center overflow-hidden rounded-xl bg-[#09090a] border border-white/8 max-w-full"
+            className="relative mx-auto flex items-center justify-center overflow-hidden rounded-lg bg-[#0B0D12] border border-[var(--anime-rule)] max-w-full"
           >
             {previewFallbackVideo ? (
               meta.preview ? (
@@ -971,10 +895,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                   />
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 p-4 text-center">
                     <p className="text-xs font-medium text-white">
-                      Interactive preview unavailable in this browser
-                    </p>
-                    <p className="mt-1 text-[11px] text-zinc-300">
-                      Replace &amp; crop your photos on the right, then click Export MP4.
+                      Ganti &amp; atur foto di sebelah kanan lalu klik Export MP4
                     </p>
                   </div>
                 </div>
@@ -987,48 +908,34 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                   className="h-full w-full object-contain"
                 />
                 {!previewReady && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#09090a]/85 p-6 text-center">
-                    <Loader2
-                      className="h-6 w-6 animate-spin text-[#d4ff2b]"
-                      aria-hidden="true"
-                    />
-                    <p className="mt-2.5 text-xs text-zinc-300">
-                      Initializing reference preview engine…
-                    </p>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/75 p-6 text-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-[#A9E2D5]" aria-hidden="true" />
+                    <p className="mt-2 text-xs text-white/90">Memuat pratinjau…</p>
                   </div>
                 )}
               </>
             )}
 
-            {/* Live Export Canvas Overlay when rendering */}
+            {/* Non-blocking lightweight export overlay bar (keeps mobile touch scroll completely free) */}
             {isRendering && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 p-5 text-center">
-                <canvas
-                  ref={exportPreviewCanvasRef}
-                  className="max-h-[340px] max-w-full rounded-lg border border-white/15 mb-4"
-                />
-                <p className="text-xs font-medium text-white">
-                  {renderState?.stageLabel}
-                </p>
-                {renderState?.jobId && (
-                  <p className="mt-1 text-[11px] font-mono text-zinc-400">
-                    Job ID: {renderState.jobId}
-                  </p>
-                )}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 bg-gradient-to-t from-black/90 via-black/75 to-transparent p-4 text-center">
+                <p className="text-xs font-semibold text-white">{renderState?.stageLabel}</p>
                 {renderState?.progress !== null && renderState?.progress !== undefined && (
-                  <div className="mt-3 w-full max-w-xs h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div className="w-full max-w-[220px] h-1.5 rounded-full bg-white/20 overflow-hidden">
                     <div
-                      className="h-full bg-[#d4ff2b] transition-all duration-150"
-                      style={{ width: `${renderState.progress}%` }}
+                      className="h-full w-full origin-left bg-[#A9E2D5] transition-transform duration-150"
+                      style={{
+                        transform: `scaleX(${Math.max(0, Math.min(1, renderState.progress / 100))})`,
+                      }}
                     />
                   </div>
                 )}
                 <button
                   type="button"
                   onClick={() => exportAbortRef.current?.abort()}
-                  className="mt-4 rounded-lg border border-white/20 px-3 py-1.5 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                  className="pointer-events-auto mt-1 min-h-[36px] rounded-md border border-white/25 bg-black/50 px-3 py-1 text-xs font-medium text-white hover:bg-black/80 cursor-pointer"
                 >
-                  Cancel render
+                  Batalkan
                 </button>
               </div>
             )}
@@ -1037,16 +944,16 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           {/* Transport controls */}
           <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between gap-4">
-              <div className="font-mono text-xs text-zinc-400 tabular-nums">
-                {fmtTimecode(nowUs)} · {fmtTimecode(durationUs)}
+              <div className="font-mono text-xs text-[var(--anime-muted)] tabular-nums">
+                {fmtTimecode(nowUs)} / {fmtTimecode(durationUs)}
               </div>
 
               <button
                 type="button"
                 disabled={!previewReady || isRendering}
                 onClick={handleTogglePlay}
-                aria-label={playing ? 'Pause preview' : 'Play preview'}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#09090a] hover:bg-[#d4ff2b] disabled:opacity-40 transition-colors cursor-pointer"
+                aria-label={playing ? 'Jeda pratinjau' : 'Putar pratinjau'}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--anime-mint)] text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] disabled:opacity-40 transition-colors cursor-pointer"
               >
                 {playing ? (
                   <Pause className="h-4 w-4" aria-hidden="true" />
@@ -1059,8 +966,8 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 <button
                   type="button"
                   onClick={handleToggleMute}
-                  aria-label={muted ? 'Unmute preview' : 'Mute preview'}
-                  className="text-zinc-400 hover:text-white cursor-pointer"
+                  aria-label={muted ? 'Aktifkan suara' : 'Bisukan suara'}
+                  className="text-[var(--anime-muted)] hover:text-[var(--anime-ink)] cursor-pointer"
                 >
                   {muted || volume === 0 ? (
                     <VolumeX className="h-4 w-4" aria-hidden="true" />
@@ -1070,26 +977,26 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 </button>
                 <input
                   type="range"
-                  aria-label="Preview volume"
+                  aria-label="Volume pratinjau"
                   min={0}
                   max={1}
                   step={0.05}
                   value={muted ? 0 : volume}
                   onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                  className="w-16 accent-[#d4ff2b] cursor-pointer"
+                  className="w-16 accent-[var(--anime-accent-ink)] cursor-pointer"
                 />
               </div>
             </div>
 
             <input
               type="range"
-              aria-label="Timeline playhead"
-              disabled={!previewReady || durationUs <= 0}
+              aria-label="Timeline video"
+              disabled={!previewReady || durationUs <= 0 || isRendering}
               min={0}
               max={Math.max(1, durationUs)}
               value={Math.min(nowUs, durationUs)}
               onChange={(e) => void handleSeek(Number(e.target.value))}
-              className="w-full accent-[#d4ff2b] cursor-pointer disabled:opacity-40"
+              className="w-full accent-[var(--anime-accent-ink)] cursor-pointer disabled:opacity-40"
             />
           </div>
         </div>
@@ -1100,19 +1007,21 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           {renderState?.phase === 'completed' && downloadInfo && (
             <div
               data-testid="render-completed-panel"
-              className="rounded-2xl border border-[#d4ff2b]/40 bg-[#121215] p-5"
+              className="rounded-xl border border-[var(--anime-accent-ink)] bg-[var(--anime-paper)] p-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--anime-rule)]">
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="h-5 w-5 text-[#d4ff2b]" aria-hidden="true" />
+                  <CheckCircle2
+                    className="h-5 w-5 text-[var(--anime-accent-ink)]"
+                    aria-hidden="true"
+                  />
                   <div>
-                    <h2 className="text-sm font-semibold text-white">
-                      Video Ready for Download
+                    <h2 className="text-sm font-semibold text-[var(--anime-ink)]">
+                      Video Siap Diunduh
                     </h2>
-                    <p className="text-xs text-zinc-400 font-mono tabular-nums">
-                      {downloadInfo.fileName} · {downloadInfo.sizeLabel} · {renderState.width}×
-                      {renderState.height} · {renderState.fps}fps
-                      {renderState.jobId ? ` · Job ${renderState.jobId.slice(0, 8)}` : ''}
+                    <p className="text-xs text-[var(--anime-muted)] font-mono tabular-nums">
+                      {downloadInfo.sizeLabel} · {renderState.width}×{renderState.height} ·{' '}
+                      {renderState.fps}fps
                     </p>
                   </div>
                 </div>
@@ -1120,20 +1029,20 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 <button
                   type="button"
                   onClick={() => triggerVideoDownload(downloadInfo)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#d4ff2b] px-4 py-2 text-xs font-semibold text-[#09090a] hover:bg-[#e1ff66] cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] cursor-pointer"
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
-                  <span>Download MP4</span>
+                  <span>Unduh MP4</span>
                 </button>
               </div>
 
-              <div className="mt-4 flex justify-center rounded-xl bg-[#09090a] p-3 border border-white/8">
+              <div className="mt-4 flex justify-center rounded-lg bg-[#0B0D12] p-3 border border-[var(--anime-rule)]">
                 <video
                   data-testid="exported-video-preview"
                   src={downloadInfo.objectUrl}
                   controls
                   playsInline
-                  className="max-h-[340px] w-auto rounded-lg"
+                  className="max-h-[340px] w-auto rounded-md"
                 />
               </div>
             </div>
@@ -1145,47 +1054,45 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             renderState?.phase === 'offline') && (
             <div
               role="alert"
-              className="rounded-2xl border border-red-500/35 bg-red-950/25 p-4 flex items-start justify-between gap-4"
+              className="rounded-xl border border-[var(--anime-error)]/40 bg-[var(--anime-error-wash)] p-4 flex items-start justify-between gap-4"
             >
               <div className="flex items-start gap-3">
-                <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertCircle
+                  className="h-5 w-5 text-[var(--anime-error)] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Export Failed</h3>
-                  <p className="mt-1 text-xs text-red-200">{renderState.error}</p>
-                  {renderState.jobId && (
-                    <p className="mt-1 text-[11px] font-mono text-red-300/80">
-                      Job ID: {renderState.jobId}
-                    </p>
-                  )}
+                  <h3 className="text-sm font-semibold text-[var(--anime-ink)]">Ekspor Gagal</h3>
+                  <p className="mt-1 text-xs text-[var(--anime-error)]">{renderState.error}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => void handleStartExport()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500/15 shrink-0 cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--anime-error)]/40 px-3 py-1.5 text-xs font-semibold text-[var(--anime-ink)] hover:bg-[var(--anime-paper)] shrink-0 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Retry</span>
+                <span>Coba lagi</span>
               </button>
             </div>
           )}
 
-          {/* Photo Slots Manager (single-level cards, hairline header divider) */}
+          {/* Photo Slots Manager */}
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--anime-rule)]">
               <div>
-                <h2 className="text-sm font-semibold text-white">Photo Slots</h2>
-                <p className="text-xs text-zinc-400 tabular-nums">
-                  {customCount} of {slots.length} replaced · Upload, crop, zoom, or reorder slots
+                <h2 className="text-sm font-semibold text-[var(--anime-ink)]">Slot Foto</h2>
+                <p className="text-xs text-[var(--anime-muted)] tabular-nums">
+                  {customCount} dari {slots.length} foto diganti
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => batchFileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/14 bg-[#121215] px-3 py-2 text-xs font-medium text-zinc-200 hover:border-[#d4ff2b] cursor-pointer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-paper)] px-3.5 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:bg-[var(--anime-raised)] cursor-pointer"
               >
-                <Images className="h-3.5 w-3.5 text-[#d4ff2b]" aria-hidden="true" />
-                <span>Batch upload photos</span>
+                <Images className="h-3.5 w-3.5 text-[var(--anime-accent-ink)]" aria-hidden="true" />
+                <span>Upload sekaligus</span>
               </button>
             </div>
 
@@ -1209,34 +1116,33 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                   <div
                     key={slot.key}
                     data-testid={`slot-card-${index + 1}`}
-                    className="rounded-xl border border-white/10 bg-[#121215] p-3 flex flex-col gap-3"
+                    className="rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-3 flex flex-col gap-3"
                   >
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-white font-mono tabular-nums">
+                      <span className="font-semibold text-[var(--anime-ink)] font-mono tabular-nums">
                         Slot {index + 1}
                       </span>
-                      <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      <span className="text-[11px] font-mono text-[var(--anime-muted)] tabular-nums">
                         {slot.width}×{slot.height}
-                        {entry?.isCustom ? ' · Edited' : ''}
                       </span>
                     </div>
 
-                    <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-white/8 bg-[#09090a]">
+                    <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)]">
                       {thumbUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={thumbUrl}
-                          alt={`Slot ${index + 1} photo`}
+                          alt={`Foto slot ${index + 1}`}
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-                          Default slot
+                        <div className="flex h-full items-center justify-center text-xs text-[var(--anime-muted)]">
+                          Default
                         </div>
                       )}
                       {isBusy && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-                          <Loader2 className="h-5 w-5 animate-spin text-[#d4ff2b]" />
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/55">
+                          <Loader2 className="h-5 w-5 animate-spin text-[#A9E2D5]" />
                         </div>
                       )}
                     </div>
@@ -1246,24 +1152,24 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                         id={fileInputId}
                         type="file"
                         accept="image/*"
-                        aria-label={`Upload file for slot ${index + 1}`}
+                        aria-label={`Upload foto slot ${index + 1}`}
                         onChange={(e) => void handleSlotFileInput(slot, e)}
                         className="sr-only"
                       />
                       <label
                         htmlFor={fileInputId}
-                        aria-label={`${entry ? 'Replace' : 'Upload'} photo for slot ${index + 1}`}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/8 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/14 cursor-pointer"
+                        aria-label={`${entry ? 'Ganti' : 'Upload'} foto slot ${index + 1}`}
+                        className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--anime-mint)] px-2.5 py-1.5 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] cursor-pointer"
                       >
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{entry ? 'Replace' : 'Upload'}</span>
+                        <span>{entry ? 'Ganti' : 'Upload'}</span>
                       </label>
 
                       <button
                         type="button"
                         onClick={() => void handleOpenCrop(slot, index)}
-                        aria-label={`Crop and zoom slot ${index + 1}`}
-                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-[#d4ff2b] cursor-pointer"
+                        aria-label={`Crop slot ${index + 1}`}
+                        className="min-h-[38px] inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-night)] px-2.5 py-1.5 text-xs font-semibold text-[var(--anime-ink)] hover:bg-[var(--anime-raised)] cursor-pointer"
                       >
                         <Crop className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Crop</span>
@@ -1273,8 +1179,8 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                         <button
                           type="button"
                           onClick={() => handleRemoveSlotPhoto(slot.key)}
-                          aria-label={`Remove custom photo from slot ${index + 1}`}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-zinc-400 hover:text-red-400 cursor-pointer"
+                          aria-label={`Hapus foto slot ${index + 1}`}
+                          className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] text-[var(--anime-muted)] hover:text-[var(--anime-error)] cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -1282,15 +1188,15 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                     </div>
 
                     {slots.length > 1 && (
-                      <div className="flex items-center justify-between pt-1.5 border-t border-white/8 text-[11px] text-zinc-400">
-                        <span>Reorder</span>
+                      <div className="flex items-center justify-between pt-1.5 border-t border-[var(--anime-rule)] text-[11px] text-[var(--anime-muted)]">
+                        <span>Urutan</span>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             disabled={index === 0}
                             onClick={() => handleMoveSlot(index, -1)}
-                            aria-label={`Move slot ${index + 1} earlier`}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
+                            aria-label={`Geser slot ${index + 1} ke kiri`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--anime-rule)] bg-[var(--anime-night)] hover:text-[var(--anime-ink)] disabled:opacity-30 cursor-pointer"
                           >
                             <ArrowLeft className="h-3 w-3" aria-hidden="true" />
                           </button>
@@ -1298,8 +1204,8 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                             type="button"
                             disabled={index === slots.length - 1}
                             onClick={() => handleMoveSlot(index, 1)}
-                            aria-label={`Move slot ${index + 1} later`}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
+                            aria-label={`Geser slot ${index + 1} ke kanan`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--anime-rule)] bg-[var(--anime-night)] hover:text-[var(--anime-ink)] disabled:opacity-30 cursor-pointer"
                           >
                             <ArrowRight className="h-3 w-3" aria-hidden="true" />
                           </button>
@@ -1312,21 +1218,18 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             </div>
           </div>
 
-          {/* Text Overrides (only if template defines editable texts) */}
+          {/* Text Overrides */}
           {job.texts && job.texts.length > 0 && (
-            <div className="rounded-2xl border border-white/10 bg-[#121215] p-5">
-              <h2 className="text-sm font-semibold text-white">Template Text Layers</h2>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                Customize caption layers included in the template project.
-              </p>
+            <div className="rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-5">
+              <h2 className="text-sm font-semibold text-[var(--anime-ink)]">Teks Template</h2>
               <div className="mt-3 space-y-3">
                 {job.texts.map((item, idx) => (
                   <div key={item.id}>
                     <label
                       htmlFor={`text-layer-${item.id}`}
-                      className="block text-xs text-zinc-400 mb-1"
+                      className="block text-xs text-[var(--anime-muted)] mb-1"
                     >
-                      {item.label || `Text ${idx + 1}`}
+                      {item.label || `Teks ${idx + 1}`}
                     </label>
                     <input
                       id={`text-layer-${item.id}`}
@@ -1340,7 +1243,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                           return next;
                         });
                       }}
-                      className="w-full rounded-lg border border-white/12 bg-[#09090a] px-3 py-2 text-xs text-white focus:border-[#d4ff2b] focus:outline-none"
+                      className="w-full min-h-[40px] rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-night)] px-3 py-2 text-xs text-[var(--anime-ink)] focus:border-[var(--anime-accent-ink)] focus:outline-none"
                     />
                   </div>
                 ))}
@@ -1349,6 +1252,95 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           )}
         </div>
       </div>
+
+      {/* Responsive Export Settings Modal / Mobile Bottom-Sheet (never clips off left/right edges) */}
+      {exportSheetOpen && exportConfig && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[var(--ui-backdrop)] backdrop-blur-sm p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExportSheetOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pengaturan Ekspor MP4"
+            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-night)] p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--anime-rule)]">
+              <h2 className="text-base font-semibold text-[var(--anime-ink)]">Pengaturan Ekspor</h2>
+              <button
+                type="button"
+                onClick={() => setExportSheetOpen(false)}
+                aria-label="Tutup pengaturan ekspor"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--anime-rule)] text-[var(--anime-muted)] hover:text-[var(--anime-ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {resolutionOptions.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-[var(--anime-muted)] mb-2">Resolusi</p>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {resolutionOptions.map((opt) => (
+                      <button
+                        key={opt.shortEdge}
+                        type="button"
+                        onClick={() => setSelectedShortEdge(opt.shortEdge)}
+                        className={`min-h-[54px] rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                          selectedShortEdge === opt.shortEdge
+                            ? 'border-[var(--anime-accent-ink)] bg-[var(--anime-wash)] text-[var(--anime-ink)]'
+                            : 'border-[var(--anime-rule)] bg-[var(--anime-paper)] text-[var(--anime-muted)] hover:text-[var(--anime-ink)]'
+                        }`}
+                      >
+                        <div className="font-semibold">{opt.label}</div>
+                        <div className="font-mono text-[11px] opacity-80 tabular-nums">
+                          {opt.width}×{opt.height}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <p className="text-xs font-semibold text-[var(--anime-muted)] mb-2">Frame rate</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[30, 60].map((fpsVal) => (
+                    <button
+                      key={fpsVal}
+                      type="button"
+                      onClick={() => setSelectedFps(fpsVal)}
+                      className={`min-h-[44px] rounded-lg border px-3 py-2 text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                        selectedFps === fpsVal
+                          ? 'border-[var(--anime-accent-ink)] bg-[var(--anime-wash)] text-[var(--anime-ink)] font-semibold'
+                          : 'border-[var(--anime-rule)] bg-[var(--anime-paper)] text-[var(--anime-muted)] hover:text-[var(--anime-ink)]'
+                      }`}
+                    >
+                      {fpsVal} fps
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-[var(--anime-muted)] pt-3 border-t border-[var(--anime-rule)] font-mono tabular-nums">
+                <span>Perkiraan ukuran</span>
+                <span className="font-semibold text-[var(--anime-ink)]">{exportConfig.estLabel}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleStartExport()}
+                className="w-full min-h-[46px] rounded-lg bg-[var(--anime-mint)] py-2.5 text-sm font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] cursor-pointer"
+              >
+                Mulai Render
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Crop / Zoom / Position Modal */}
       {cropTarget && (

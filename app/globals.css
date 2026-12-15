@@ -1,26 +1,185 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Aomi Milk & Mint palette (adapted from AomiXplorer/Scraper / vierraapi.my.id) */
+:root {
+  --anime-night: #F5F8F5;
+  --anime-paper: #E7F2ED;
+  --anime-raised: #DCEBE3;
+  --anime-ink: #25322F;
+  --anime-secondary: #435B54;
+  --anime-muted: #526B63;
+  --anime-rule: #CADBD1;
+  --anime-edge: #6C8378;
+  --anime-mint: #A9E2D5;
+  --anime-mint-dark: #25322F;
+  --anime-mint-hover: #97D5C5;
+  --anime-lilac: #306B70;
+  --anime-rose: #E8B7C8;
+  --anime-rose-ink: #8E4F65;
+  --anime-leaf: #548C78;
+  --anime-wash: #DDF0E8;
+  --anime-cyan: #9BDCE8;
+  --anime-accent-ink: #31675B;
+  --anime-error: #9F3650;
+  --anime-error-wash: #F9E8EB;
+  --anime-clear: transparent;
+  --anime-mask: #ffffff;
+  --ui-backdrop: rgba(20, 44, 38, 0.42);
+
+  --garden-flower: var(--anime-rose);
+  --garden-stem: var(--anime-leaf);
+  --garden-detail: var(--anime-lilac);
+  --garden-text: var(--anime-ink);
+  --garden-vein: var(--anime-accent-ink);
+
+  color-scheme: light;
 }
 
-:root {
+html[data-theme="dark"] {
+  --anime-night: #0B0D12;
+  --anime-paper: #12151D;
+  --anime-raised: #1B202B;
+  --anime-ink: #F2F3F7;
+  --anime-secondary: #C8CDD7;
+  --anime-muted: #9299A8;
+  --anime-rule: #303744;
+  --anime-edge: #657084;
+  --anime-mint: #A9E2D5;
+  --anime-mint-dark: #0B0D12;
+  --anime-mint-hover: #BFEADF;
+  --anime-lilac: #9BDCE8;
+  --anime-rose: #E8B7C8;
+  --anime-rose-ink: #E8B7C8;
+  --anime-leaf: #A9E2D5;
+  --anime-wash: #1A302D;
+  --anime-cyan: #9BDCE8;
+  --anime-accent-ink: #A9E2D5;
+  --anime-error: #FFB3BC;
+  --anime-error-wash: #3D2633;
+  --anime-clear: transparent;
+  --anime-mask: #ffffff;
+  --ui-backdrop: rgba(5, 7, 11, 0.72);
+
   color-scheme: dark;
 }
 
-html,
-body {
-  background-color: #09090a;
-  color: #f4f4f5;
+@theme inline {
+  --font-display: var(--font-title), system-ui, sans-serif;
+  --font-sans: var(--font-body-face), system-ui, sans-serif;
+  --font-mono: var(--font-mono-face), ui-monospace, monospace;
+  --font-garden: var(--font-garden-face), Georgia, serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
   overflow-x: clip;
+  scrollbar-gutter: stable;
+  background-color: var(--anime-night);
+  color: var(--anime-ink);
+}
+
+body {
+  overflow-x: clip;
+  background-color: var(--anime-night);
+  color: var(--anime-ink);
+  font-family: var(--font-body-face), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-title), system-ui, sans-serif;
+  text-wrap: balance;
+}
+
+::selection {
+  background: var(--anime-lilac);
+  color: var(--anime-night);
+}
+
+:focus-visible {
+  outline: 2px solid var(--anime-accent-ink);
+  outline-offset: 2px;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom subtle dark scrollbar */
+/* Type Garden animated floral headline */
+.garden-headline {
+  width: 100%;
+  max-width: none;
+}
+
+.garden-headline__line {
+  display: block;
+  position: relative;
+  height: 112px;
+  min-width: 0;
+}
+
+.garden-headline canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.garden-headline canvas.is-ready {
+  opacity: 1;
+}
+
+.garden-headline__fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: 2%;
+  white-space: nowrap;
+  font: 700 clamp(30px, 4vw, 52px) / 1.15 var(--font-garden-face), Georgia, serif;
+  color: var(--anime-ink);
+}
+
+.garden-headline__fallback[data-ready="true"] {
+  display: none;
+}
+
+@media (max-width: 47.99rem) {
+  .garden-headline__line {
+    height: 86px;
+  }
+  .garden-headline__fallback {
+    font-size: clamp(26px, 7.5vw, 38px);
+  }
+}
+
+.aomi-mascot-mask {
+  mask-image: linear-gradient(to bottom, #ffffff 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #ffffff 88%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Subtle theme scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -29,9 +188,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--anime-rule);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--anime-edge);
 }

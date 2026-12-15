@@ -67,9 +67,7 @@ export function TemplateCatalog({
         if (res.counts) setCounts(res.counts);
       } catch (err) {
         if (signal?.aborted) return;
-        setError(
-          err instanceof Error ? err.message : 'Unable to load templates from reference API.',
-        );
+        setError(err instanceof Error ? err.message : 'Gagal memuat daftar template.');
       } finally {
         if (!signal?.aborted) {
           setLoading(false);
@@ -93,28 +91,23 @@ export function TemplateCatalog({
   return (
     <section
       aria-labelledby="catalog-heading"
-      className="mx-auto max-w-[1380px] px-4 sm:px-6 py-10 sm:py-12"
+      className="mx-auto max-w-[1248px] px-4 sm:px-6 py-8 sm:py-10"
     >
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-white/10">
-        <div>
-          <h2 id="catalog-heading" className="text-xl sm:text-2xl font-bold text-white">
-            Use a ready-made template
-          </h2>
-          <p className="mt-1 text-sm text-zinc-400">
-            Select any template, upload and frame your photos, and export the MP4.
-          </p>
-        </div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-[var(--anime-rule)]">
+        <h2 id="catalog-heading" className="text-xl sm:text-2xl font-semibold text-[var(--anime-ink)]">
+          Template Siap Pakai
+        </h2>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           {/* Segmented filter control */}
           <div
             role="tablist"
-            aria-label="Template engine filter"
-            className="inline-flex items-center rounded-lg border border-white/10 bg-[#121215] p-1"
+            aria-label="Filter template"
+            className="inline-flex items-center rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-1"
           >
             {(
               [
-                { id: 'all', label: 'All' },
+                { id: 'all', label: 'Semua' },
                 { id: 'alight-motion', label: 'Alight Motion' },
                 { id: 'capcut', label: 'CapCut' },
               ] as const
@@ -127,10 +120,10 @@ export function TemplateCatalog({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => onKindChange(tab.id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     selected
-                      ? 'bg-[#d4ff2b] text-[#09090a] font-semibold'
-                      : 'text-zinc-400 hover:text-white'
+                      ? 'bg-[var(--anime-mint)] text-[var(--anime-mint-dark)]'
+                      : 'text-[var(--anime-muted)] hover:text-[var(--anime-ink)]'
                   }`}
                 >
                   {tab.label}
@@ -147,16 +140,16 @@ export function TemplateCatalog({
           {/* Search box */}
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--anime-muted)]"
               aria-hidden="true"
             />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search title, song, preset…"
-              aria-label="Search templates"
-              className="w-full sm:w-64 rounded-lg border border-white/12 bg-[#121215] py-2 pl-9 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-[#d4ff2b] focus:outline-none"
+              placeholder="Cari template…"
+              aria-label="Cari template"
+              className="w-full sm:w-56 min-h-[40px] rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-paper)] py-2 pl-9 pr-3 text-xs text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:border-[var(--anime-accent-ink)] focus:outline-none"
             />
           </div>
         </div>
@@ -166,18 +159,18 @@ export function TemplateCatalog({
       {error && (
         <div
           role="alert"
-          className="mt-6 flex items-center justify-between gap-4 rounded-xl border border-red-500/30 bg-red-950/25 px-4 py-3 text-sm text-red-200"
+          className="mt-6 flex items-center justify-between gap-4 rounded-lg border border-[var(--anime-error)]/40 bg-[var(--anime-error-wash)] px-4 py-3 text-sm text-[var(--anime-error)]"
         >
           <div className="flex items-center gap-2.5">
-            <AlertCircle className="h-4 w-4 text-red-400 shrink-0" aria-hidden="true" />
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
           <button
             type="button"
             onClick={() => void loadCatalog(null, false)}
-            className="rounded-md border border-red-400/40 px-3 py-1 text-xs font-medium hover:bg-red-500/15 cursor-pointer"
+            className="rounded-md border border-[var(--anime-error)]/40 px-3 py-1 text-xs font-semibold cursor-pointer"
           >
-            Retry
+            Coba lagi
           </button>
         </div>
       )}
@@ -187,19 +180,16 @@ export function TemplateCatalog({
         <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {Array.from({ length: 10 }).map((_, idx) => (
             <div key={idx} className="space-y-2">
-              <div className="aspect-[9/14] w-full animate-pulse rounded-xl bg-white/6 border border-white/8" />
-              <div className="h-4 w-3/4 animate-pulse rounded bg-white/6" />
-              <div className="h-3 w-1/2 animate-pulse rounded bg-white/5" />
+              <div className="aspect-[9/14] w-full animate-pulse rounded-lg bg-[var(--anime-paper)] border border-[var(--anime-rule)]" />
+              <div className="h-4 w-3/4 animate-pulse rounded bg-[var(--anime-paper)]" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-[var(--anime-paper)]" />
             </div>
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="mt-10 rounded-2xl border border-white/10 bg-[#121215] p-10 text-center">
-          <Film className="mx-auto h-8 w-8 text-zinc-500" aria-hidden="true" />
-          <p className="mt-3 text-sm font-medium text-white">No matching templates</p>
-          <p className="mt-1 text-xs text-zinc-400">
-            Try clearing your search filter or paste a direct TikTok / CapCut / Alight Motion link above.
-          </p>
+        <div className="mt-8 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-10 text-center">
+          <Film className="mx-auto h-7 w-7 text-[var(--anime-muted)]" aria-hidden="true" />
+          <p className="mt-3 text-sm font-semibold text-[var(--anime-ink)]">Template tidak ditemukan</p>
         </div>
       ) : (
         <>
@@ -213,13 +203,13 @@ export function TemplateCatalog({
                     onClick={() => onSelectTemplate(tpl)}
                     onMouseEnter={() => setHoveredId(tpl.id)}
                     onMouseLeave={() => setHoveredId((cur) => (cur === tpl.id ? null : cur))}
-                    aria-label={`Open ${tpl.title}, ${tpl.slots} photos, ${formatDuration(tpl.duration_s)}`}
-                    className="relative aspect-[9/14] w-full overflow-hidden rounded-xl border border-white/10 bg-[#121215] text-left transition-transform duration-150 group-hover:border-[#d4ff2b]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4ff2b] cursor-pointer"
+                    aria-label={`Buka ${tpl.title}, ${tpl.slots} foto, ${formatDuration(tpl.duration_s)}`}
+                    className="relative aspect-[9/14] w-full overflow-hidden rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] text-left transition-colors duration-150 group-hover:border-[var(--anime-accent-ink)] cursor-pointer"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={getTemplateCoverUrl(tpl.id, tpl.preview_v)}
-                      alt={`${tpl.title} preview`}
+                      alt={tpl.title}
                       loading="lazy"
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
@@ -238,21 +228,21 @@ export function TemplateCatalog({
                     )}
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/40 to-transparent"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
                     />
-                    <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 flex items-center justify-between text-[11px] font-mono text-zinc-100 tabular-nums">
+                    <div className="pointer-events-none absolute inset-x-2.5 bottom-2 flex items-center justify-between text-[11px] font-mono text-white tabular-nums">
                       <span className="inline-flex items-center gap-1">
-                        <ImageIcon className="h-3 w-3 text-[#d4ff2b]" aria-hidden="true" />
+                        <ImageIcon className="h-3 w-3 text-[#A9E2D5]" aria-hidden="true" />
                         {tpl.slots}
                       </span>
                       <span>{formatDuration(tpl.duration_s)}</span>
                     </div>
                   </button>
 
-                  <h3 className="mt-2.5 text-sm font-semibold text-white truncate">
+                  <h3 className="mt-2 text-sm font-semibold text-[var(--anime-ink)] truncate">
                     {tpl.title}
                   </h3>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                  <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--anime-muted)]">
                     <span>{tpl.app === 'alight-motion' ? 'Alight Motion' : 'CapCut'}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">{tpl.ratio}</span>
@@ -268,15 +258,15 @@ export function TemplateCatalog({
                 type="button"
                 disabled={loadingMore}
                 onClick={() => void loadCatalog(nextCursor, true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/14 bg-[#121215] px-5 py-2.5 text-xs font-semibold text-white hover:border-[#d4ff2b] disabled:opacity-60 cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-paper)] px-5 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:bg-[var(--anime-raised)] disabled:opacity-60 cursor-pointer"
               >
                 {loadingMore ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    <span>Loading more…</span>
+                    <span>Memuat…</span>
                   </>
                 ) : (
-                  <span>Load more templates</span>
+                  <span>Muat lebih banyak</span>
                 )}
               </button>
             </div>

@@ -142,23 +142,27 @@ const importRuntimeModule = async <T = Record<string, unknown>>(path: string): P
   return (await import(/* webpackIgnore: true */ url)) as T;
 };
 
+export interface AmLiveSession {
+  durationUs: number;
+  play: () => void;
+  pause: () => void;
+  seek: (us: number) => Promise<void>;
+  isPlaying: () => boolean;
+  setSize: (w: number, h: number) => void;
+  setAudioState?: (opts: { volume?: number; muted?: boolean }) => void;
+  updateSlots?: (slotFiles: Map<string, unknown>) => Promise<void>;
+  exportMp4?: (
+    settings: Record<string, unknown>,
+  ) => Promise<{ file?: Blob; blob?: Blob; bytes?: number | Uint8Array }>;
+  dispose: () => Promise<void> | void;
+}
+
 export interface AmEngineModule {
   openAmSession: (
     canvas: HTMLCanvasElement,
     scene: Record<string, unknown>,
     opts: Record<string, unknown>,
-  ) => Promise<{
-    durationUs: number;
-    play: () => void;
-    pause: () => void;
-    seek: (us: number) => Promise<void>;
-    isPlaying: () => boolean;
-    setSize: (w: number, h: number) => void;
-    setAudioState?: (v: number, m: boolean) => void;
-    updateSlots?: (slotFiles: Map<string, unknown>) => Promise<void>;
-    exportMp4?: (settings: Record<string, unknown>) => Promise<{ file?: Blob; blob?: Blob; bytes?: number | Uint8Array }>;
-    dispose: () => Promise<void> | void;
-  }>;
+  ) => Promise<AmLiveSession>;
   exportAmMp4: (
     scene: Record<string, unknown>,
     opts: Record<string, unknown>,
@@ -292,22 +296,34 @@ export async function executeReferenceRender(params: {
   textOverrides: Map<string, string>;
   config: ComputedExportConfig;
   signal: AbortSignal;
+  amSession?: AmLiveSession | null;
   callbacks: RunRenderCallbacks;
 }): Promise<{ mp4Blob: Blob; jobId: string | null }> {
-  const { templateId, job, files, placeholders, textOverrides, config, signal, callbacks } = params;
+  const {
+    templateId,
+    job,
+    files,
+    placeholders,
+    textOverrides,
+    config,
+    signal,
+    amSession,
+    callbacks,
+  } = params;
   const startedAt = performance.now();
   let seq = 0;
 
   // 1. Check WebCodecs support before starting
   const support = await probeWebCodecsSupport(config.outW, config.outH, config.outFps);
   if (!support.supported) {
-    throw new Error(support.reason || 'WebCodecs MP4 export is unavailable in this browser.');
+    throw new Error(support.reason || 'Browser ini belum mendukung WebCodecs VideoEncoder.');
   }
 
   // 2. Register export run ID on reference backend (`POST /api/t/:id/exports`)
-  callbacks.onProgress('registering', null, 'Registering export job with reference API…');
+  callbacks.onProgress('registering', null, 'Menyiapkan proses ekspor…');
   const isMobile =
-    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
   const jobId = await registerUpstreamExportJob(
     templateId,
     {
@@ -339,7 +355,7 @@ export async function executeReferenceRender(params: {
   };
 
   try {
-    callbacks.onProgress('preparing', 2, 'Loading reference render engine & template assets…');
+    callbacks.onProgress('preparing', 2, 'Mempersiapkan aset template…');
 
     let result: { file?: Blob; blob?: Blob; bytes?: number | Uint8Array };
     const isAm = isAlightMotionJob(job);
@@ -351,7 +367,7 @@ export async function executeReferenceRender(params: {
       result = await amEngine.withExportGpuRecovery(
         async (recovering: boolean) => {
           signal.throwIfAborted();
-          return amEngine.exportAmMp4(job.scene || {}, {
+          const exportOpts = {
             width: config.outW,
             height: config.outH,
             fps: config.outFps,
@@ -360,8 +376,28 @@ export async function executeReferenceRender(params: {
             keyFrameInterval: config.keyFrameInterval,
             latencyMode: 'quality',
             compatible: true,
+            diskOutput: isMobile,
             signal,
             recovering,
+            onStage: (stage: string) => {
+              const phase: RenderPhase = stage === 'assets' ? 'preparing' : 'rendering';
+              callbacks.onProgress(phase, null, 'Memproses video…');
+            },
+            onProgress: (p: number) => {
+              const pct = Math.min(100, Math.max(0, Math.round(p * 1000) / 10));
+              const phase: RenderPhase = pct >= 92 ? 'encoding' : 'rendering';
+              callbacks.onProgress(phase, pct, `Merender · ${pct.toFixed(0)}%`);
+              reportProgress(phase, pct);
+            },
+          };
+
+          // Reuse active WebGL2 session when available so mobile never allocates dual WebGL2 contexts
+          if (amSession?.exportMp4 && !recovering) {
+            return amSession.exportMp4(exportOpts);
+          }
+
+          return amEngine.exportAmMp4(job.scene || {}, {
+            ...exportOpts,
             fetchPack: fetchers.createAmPackFetcher(recovering),
             fetchAsset: (rel: string, init?: RequestInit) =>
               fetchers.fetchAmAsset(rel, { ...init, signal }),
@@ -369,23 +405,15 @@ export async function executeReferenceRender(params: {
             resolveFontUrl: fetchers.resolveFontUrl,
             slotFiles,
             textOverrides,
-            onStage: (stage: string) => {
-              const phase: RenderPhase = stage === 'assets' ? 'preparing' : 'rendering';
-              callbacks.onProgress(phase, null, `Processing (${stage})…`);
-            },
-            onProgress: (p: number) => {
-              const pct = Math.min(100, Math.max(0, Math.round(p * 1000) / 10));
-              const phase: RenderPhase = pct >= 92 ? 'encoding' : 'rendering';
-              callbacks.onProgress(phase, pct, `Rendering video · ${pct.toFixed(1)}%`);
-              reportProgress(phase, pct);
-            },
-            onPreviewFrame: (src: HTMLCanvasElement) => callbacks.onPreviewFrame?.(src),
+            onPreviewFrame: !isMobile
+              ? (src: HTMLCanvasElement) => callbacks.onPreviewFrame?.(src)
+              : undefined,
           });
         },
         {
           signal,
           onRetry: () => {
-            callbacks.onProgress('preparing', 0, 'Recovering WebGL context…');
+            callbacks.onProgress('preparing', 0, 'Memulihkan GPU…');
           },
         },
       );
@@ -429,16 +457,22 @@ export async function executeReferenceRender(params: {
           bitrate: config.vBitrate,
           audioBitrate: config.aBitrate,
           keyFrameInterval: config.keyFrameInterval,
+          stream: !isMobile,
+          compatible: true,
+          diskOutput: isMobile,
+          fastRecovery: true,
+          previewIntervalMs: isMobile ? 450 : 180,
           signal,
-          mixAudio: async (d: Record<string, unknown>, r: { startUs: number; endUs?: number }) =>
-            audioMixPromise ? await audioMixPromise : null,
+          mixAudio: async () => (audioMixPromise ? await audioMixPromise : null),
           onProgress: (p: number) => {
             const pct = Math.min(100, Math.max(0, Math.round(p * 1000) / 10));
             const phase: RenderPhase = pct >= 92 ? 'encoding' : 'rendering';
-            callbacks.onProgress(phase, pct, `Rendering CapCut video · ${pct.toFixed(1)}%`);
+            callbacks.onProgress(phase, pct, `Merender · ${pct.toFixed(0)}%`);
             reportProgress(phase, pct);
           },
-          onPreviewFrame: (src: HTMLCanvasElement) => callbacks.onPreviewFrame?.(src),
+          onPreviewFrame: !isMobile
+            ? (src: HTMLCanvasElement) => callbacks.onPreviewFrame?.(src)
+            : undefined,
         });
       } finally {
         const destroyFn = (session as { destroy?: () => Promise<void> }).destroy;

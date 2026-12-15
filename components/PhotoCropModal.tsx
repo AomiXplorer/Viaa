@@ -86,7 +86,6 @@ export function PhotoCropModal({
   const cropWFrac = Math.max(0.01, u1 - u0);
   const cropHFrac = Math.max(0.01, v1 - v0);
 
-  // Position image inside fixed slot viewport so [u0..u1, v0..v1] fills 100% of frame
   const imgWidthPct = (1 / cropWFrac) * 100;
   const imgHeightPct = (1 / cropHFrac) * 100;
   const imgLeftPct = -(u0 / cropWFrac) * 100;
@@ -108,7 +107,6 @@ export function PhotoCropModal({
     const rect = stageRef.current.getBoundingClientRect();
     const dx = (e.clientX - dragRef.current.startX) / Math.max(80, rect.width * 0.5);
     const dy = (e.clientY - dragRef.current.startY) / Math.max(80, rect.height * 0.5);
-    // Dragging image right moves crop window left (decreasing panX)
     setPanX(Math.max(-1, Math.min(1, dragRef.current.origPanX - dx)));
     setPanY(Math.max(-1, Math.min(1, dragRef.current.origPanY - dy)));
   };
@@ -140,7 +138,7 @@ export function PhotoCropModal({
         crop: cropBox,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to crop image.');
+      setError(err instanceof Error ? err.message : 'Gagal memotong gambar.');
     } finally {
       setApplying(false);
     }
@@ -152,31 +150,30 @@ export function PhotoCropModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Crop and position photo ${slotIndex + 1}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      aria-label={`Atur foto slot ${slotIndex + 1}`}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[var(--ui-backdrop)] backdrop-blur-sm p-0 sm:p-4"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-white/12 bg-[#121215] p-5 shadow-2xl">
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-white/10">
+      <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-night)] p-5 shadow-2xl">
+        <div className="flex items-center justify-between gap-4 pb-3 border-b border-[var(--anime-rule)]">
           <div>
-            <h2 className="text-base font-semibold text-white">
-              Adjust Photo Slot {slotIndex + 1}
+            <h2 className="text-base font-semibold text-[var(--anime-ink)]">
+              Atur Foto Slot {slotIndex + 1}
             </h2>
-            <p className="text-xs text-zinc-400 tabular-nums">
-              Target frame: {slotWidth}×{slotHeight} · Drag to reposition, scroll or slide to zoom
+            <p className="text-xs text-[var(--anime-muted)] tabular-nums">
+              {slotWidth}×{slotHeight} · Geser atau zoom
             </p>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            aria-label="Close crop dialog"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
+            aria-label="Tutup dialog"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--anime-rule)] text-[var(--anime-muted)] hover:text-[var(--anime-ink)] hover:bg-[var(--anime-paper)] cursor-pointer"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Interactive crop stage */}
-        <div className="my-5 flex justify-center bg-[#09090a] rounded-xl p-4 border border-white/8">
+        <div className="my-4 flex justify-center bg-[var(--anime-paper)] rounded-lg p-4 border border-[var(--anime-rule)]">
           <div
             ref={stageRef}
             onPointerDown={handlePointerDown}
@@ -186,16 +183,16 @@ export function PhotoCropModal({
             onWheel={handleWheel}
             style={{
               aspectRatio: `${slotWidth} / ${slotHeight}`,
-              width: aspectRatio >= 1 ? 'min(340px, 100%)' : 'auto',
-              height: aspectRatio < 1 ? 'min(340px, 50vh)' : 'auto',
+              width: aspectRatio >= 1 ? 'min(320px, 100%)' : 'auto',
+              height: aspectRatio < 1 ? 'min(320px, 46vh)' : 'auto',
             }}
-            className="relative overflow-hidden rounded-lg border-2 border-[#d4ff2b] bg-zinc-950 cursor-grab active:cursor-grabbing select-none touch-none"
+            className="relative overflow-hidden rounded-md border-2 border-[var(--anime-accent-ink)] bg-black cursor-grab active:cursor-grabbing select-none touch-none"
           >
             {previewUrl && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={previewUrl}
-                alt={`Crop preview for slot ${slotIndex + 1}`}
+                alt={`Crop preview slot ${slotIndex + 1}`}
                 draggable={false}
                 style={{
                   position: 'absolute',
@@ -209,31 +206,29 @@ export function PhotoCropModal({
                 }}
               />
             )}
-            {/* Composition rule-of-thirds overlay */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3"
             >
               {Array.from({ length: 9 }).map((_, idx) => (
-                <div key={idx} className="border border-white/15" />
+                <div key={idx} className="border border-white/20" />
               ))}
             </div>
           </div>
         </div>
 
-        {/* Zoom & position controls */}
         <div className="space-y-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(1, Number((z - 0.2).toFixed(2))))}
-              aria-label="Zoom out"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-zinc-300 hover:bg-white/5 cursor-pointer"
+              aria-label="Perkecil"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--anime-rule)] text-[var(--anime-ink)] hover:bg-[var(--anime-paper)] cursor-pointer"
             >
               <ZoomOut className="h-4 w-4" aria-hidden="true" />
             </button>
             <label htmlFor="crop-zoom-slider" className="sr-only">
-              Zoom level
+              Level zoom
             </label>
             <input
               id="crop-zoom-slider"
@@ -243,25 +238,22 @@ export function PhotoCropModal({
               step={0.05}
               value={zoom}
               onChange={(e) => setZoom(Number(e.target.value))}
-              className="flex-1 accent-[#d4ff2b] cursor-pointer"
+              className="flex-1 accent-[var(--anime-accent-ink)] cursor-pointer"
             />
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(4, Number((z + 0.2).toFixed(2))))}
-              aria-label="Zoom in"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-zinc-300 hover:bg-white/5 cursor-pointer"
+              aria-label="Perbesar"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--anime-rule)] text-[var(--anime-ink)] hover:bg-[var(--anime-paper)] cursor-pointer"
             >
               <ZoomIn className="h-4 w-4" aria-hidden="true" />
             </button>
-            <span className="w-12 text-right font-mono text-xs text-zinc-300 tabular-nums">
+            <span className="w-12 text-right font-mono text-xs text-[var(--anime-ink)] tabular-nums">
               {zoom.toFixed(2)}×
             </span>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-zinc-400 font-mono tabular-nums">
-            <span>
-              UV [{u0.toFixed(2)}, {v0.toFixed(2)}, {u1.toFixed(2)}, {v1.toFixed(2)}]
-            </span>
+          <div className="flex items-center justify-end text-xs">
             <button
               type="button"
               onClick={() => {
@@ -269,36 +261,36 @@ export function PhotoCropModal({
                 setPanY(0);
                 setZoom(1);
               }}
-              className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[var(--anime-muted)] hover:text-[var(--anime-ink)] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reset center</span>
+              <span>Reset posisi</span>
             </button>
           </div>
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-xs text-red-400">
+          <p role="alert" className="mt-3 text-xs text-[var(--anime-error)]">
             {error}
           </p>
         )}
 
-        <div className="mt-5 flex items-center justify-end gap-3 pt-4 border-t border-white/10">
+        <div className="mt-4 flex items-center justify-end gap-3 pt-4 border-t border-[var(--anime-rule)]">
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-white/12 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-white/5 cursor-pointer"
+            className="min-h-[40px] rounded-lg border border-[var(--anime-edge)] px-4 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:bg-[var(--anime-paper)] cursor-pointer"
           >
-            Cancel
+            Batal
           </button>
           <button
             type="button"
             disabled={applying}
             onClick={handleConfirm}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4ff2b] px-4 py-2 text-xs font-semibold text-[#09090a] hover:bg-[#e1ff66] disabled:opacity-60 cursor-pointer"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] disabled:opacity-60 cursor-pointer"
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{applying ? 'Applying crop…' : 'Apply crop'}</span>
+            <span>{applying ? 'Menyimpan…' : 'Simpan'}</span>
           </button>
         </div>
       </div>
