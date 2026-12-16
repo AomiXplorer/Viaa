@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { mergeUnlockTokens, parseUnlockTokens, selectUnlockTokens } from './unlockTokens';
+import {
+  mergeUnlockTokens,
+  parseUnlockTokens,
+  removeUnlockToken,
+  selectUnlockTokens,
+} from './unlockTokens';
 
 const ALLOWED_UPSTREAM_ORIGIN =
   process.env.TEMPLATEVIRAL_API_BASE?.replace(/\/+$/, '') || 'https://templateviral.web.id';
@@ -9,6 +14,7 @@ export const DEFAULT_RELEASE_HASH =
 
 const COOKIE_BRIDGE_NAME = 'tv_unlocked';
 const UPSTREAM_COOKIE_NAME = 'templateviral_unlocked';
+const NO_STORE_HEADER = 'private, no-store, no-cache, must-revalidate';
 
 // Bounded sliding-window rate limiter to prevent memory leaks and abuse
 interface RateWindow {
@@ -97,6 +103,10 @@ export function templateIdFromUpstreamPath(upstreamPath: string): string | undef
   }
 }
 
+function isTemplateCoreEndpoint(upstreamPath: string): boolean {
+  return /^\/api\/t\/[^/]+(?:\/job)?$/.test(upstreamPath);
+}
+
 export function parseUpstreamUnlockedCookies(setCookieHeaders: string[]): string[] {
   const found: string[] = [];
   for (const header of setCookieHeaders) {
@@ -123,7 +133,11 @@ export async function fetchWithBackoff(
   for (let attempt = 0; attempt <= (canRetry ? maxRetries : 0); attempt++) {
     try {
       const signal = AbortSignal.timeout(timeoutMs);
-      const res = await fetch(url, { ...init, signal });
+      const res = await fetch(url, {
+        ...init,
+        cache: init.cache ?? 'no-store',
+        signal,
+      });
       if (canRetry && (res.status === 429 || res.status >= 502) && attempt < maxRetries) {
         const delayMs = 300 * Math.pow(2, attempt) + Math.floor(Math.random() * 150);
         await new Promise((r) => setTimeout(r, delayMs));
@@ -160,6 +174,8 @@ export async function proxyToUpstream(
         status: 429,
         headers: {
           'Retry-After': String(Math.max(1, Math.ceil((rl.resetAt - Date.now()) / 1000))),
+          'Cache-Control': NO_STORE_HEADER,
+          Pragma: 'no-cache',
         },
       },
     );
@@ -169,7 +185,10 @@ export async function proxyToUpstream(
   try {
     targetUrl = buildUpstreamUrl(upstreamPath, req.nextUrl.search);
   } catch {
-    return NextResponse.json({ error: 'Invalid resource path' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid resource path' },
+      { status: 400, headers: { 'Cache-Control': NO_STORE_HEADER } },
+    );
   }
 
   const headers = new Headers();
@@ -184,10 +203,8 @@ export async function proxyToUpstream(
   headers.set('origin', ALLOWED_UPSTREAM_ORIGIN);
   headers.set('referer', `${ALLOWED_UPSTREAM_ORIGIN}/`);
 
-  const upstreamCookie = extractUnlockedCookieFromRequest(
-    req,
-    templateIdFromUpstreamPath(upstreamPath),
-  );
+  const targetTemplateId = templateIdFromUpstreamPath(upstreamPath);
+  const upstreamCookie = extractUnlockedCookieFromRequest(req, targetTemplateId);
   if (upstreamCookie) {
     headers.set('cookie', upstreamCookie);
   }
@@ -205,6 +222,7 @@ export async function proxyToUpstream(
         method: req.method,
         headers,
         body,
+        cache: 'no-store',
         redirect: 'follow',
       },
       {
@@ -220,7 +238,13 @@ export async function proxyToUpstream(
           ? 'Upstream reference server timed out. Please retry.'
           : 'Unable to reach reference API server.',
       },
-      { status: isTimeout ? 504 : 502 },
+      {
+        status: isTimeout ? 504 : 502,
+        headers: {
+          'Cache-Control': NO_STORE_HEADER,
+          Pragma: 'no-cache',
+        },
+      },
     );
   }
 
@@ -238,12 +262,21 @@ export async function proxyToUpstream(
     if (val) resHeaders.set(h, val);
   }
 
-  if (options.cacheControl) {
-    resHeaders.set('cache-control', options.cacheControl);
+  // Never cache errors or user-unlocked responses; only immutable release/blob assets cache safely on 2xx
+  if (upstreamRes.status >= 400) {
+    resHeaders.set('cache-control', NO_STORE_HEADER);
+    resHeaders.set('pragma', 'no-cache');
+    resHeaders.set('expires', '0');
+    resHeaders.set('vary', 'Cookie');
   } else if (options.isReleaseAsset) {
     resHeaders.set('cache-control', 'public, max-age=86400, immutable');
+  } else if (options.cacheControl) {
+    resHeaders.set('cache-control', options.cacheControl);
+    resHeaders.set('vary', 'Cookie');
   } else {
-    resHeaders.set('cache-control', 'private, no-store');
+    resHeaders.set('cache-control', NO_STORE_HEADER);
+    resHeaders.set('pragma', 'no-cache');
+    resHeaders.set('vary', 'Cookie');
   }
 
   // Required when running under COOP/COEP
@@ -261,11 +294,10 @@ export async function proxyToUpstream(
     headers: resHeaders,
   });
 
+  const existingTokens = parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value);
+
   if (newlyUnlocked.length > 0) {
-    const merged = mergeUnlockTokens(
-      parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value),
-      newlyUnlocked,
-    );
+    const merged = mergeUnlockTokens(existingTokens, newlyUnlocked);
     response.cookies.set(COOKIE_BRIDGE_NAME, merged.map((token) => token.value).join(','), {
       httpOnly: true,
       sameSite: 'lax',
@@ -273,6 +305,25 @@ export async function proxyToUpstream(
       maxAge: 60 * 60 * 24 * 30,
       secure: process.env.NODE_ENV === 'production',
     });
+  } else if (
+    targetTemplateId &&
+    upstreamRes.status === 404 &&
+    isTemplateCoreEndpoint(upstreamPath) &&
+    existingTokens.some((t) => t.templateId === targetTemplateId)
+  ) {
+    // Strip stale/rejected unlock token so future attempts don't stay poisoned
+    const cleaned = removeUnlockToken(existingTokens, targetTemplateId);
+    if (cleaned.length > 0) {
+      response.cookies.set(COOKIE_BRIDGE_NAME, cleaned.map((token) => token.value).join(','), {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 30,
+        secure: process.env.NODE_ENV === 'production',
+      });
+    } else {
+      response.cookies.delete(COOKIE_BRIDGE_NAME);
+    }
   }
 
   return response;

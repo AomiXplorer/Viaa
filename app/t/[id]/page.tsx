@@ -1,5 +1,8 @@
 import { ViaaAppShell } from '@/components/ViaaAppShell';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export default async function TemplateStudioPage({
   params,
 }: {

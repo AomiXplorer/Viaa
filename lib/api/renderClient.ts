@@ -207,7 +207,10 @@ export function createTemplateAssetFetchers(templateId: string, job: TemplateJob
           importRuntimeModule<{
             parseAmPack: (buf: ArrayBuffer) => Map<string, { bytes: Uint8Array; mime: string }>;
           }>(`/releases/${REFERENCE_RELEASE}/am/assets.js?v=20261215-fast-export`),
-          fetch(`${base}/am-pack${vq}`, { cache: reload ? 'reload' : 'default' }),
+          fetch(`${base}/am-pack${vq}`, {
+            cache: 'no-store',
+            credentials: 'same-origin',
+          }),
         ])
           .then(async ([assetsMod, r]) => {
             if (!r.ok) return null;
@@ -222,7 +225,11 @@ export function createTemplateAssetFetchers(templateId: string, job: TemplateJob
   const fetchAmAsset = (rel: string, init?: RequestInit) => {
     const cleanRel = rel.split('/').map(encodeURIComponent).join('/');
     const vq = ver ? `?v=${encodeURIComponent(ver)}` : '';
-    return fetch(`${base}/am/${cleanRel}${vq}`, init);
+    return fetch(`${base}/am/${cleanRel}${vq}`, {
+      ...init,
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
   };
 
   const resolveAmVideoUrl = (rel: string) => {
@@ -239,7 +246,10 @@ export function createTemplateAssetFetchers(templateId: string, job: TemplateJob
       const vq = ver ? `?v=${encodeURIComponent(ver)}` : '';
       mediaCache.set(
         mid,
-        fetch(`${base}/media/${encodeURIComponent(mid)}${vq}`).then((r) => {
+        fetch(`${base}/media/${encodeURIComponent(mid)}${vq}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        }).then((r) => {
           if (!r.ok) throw new Error(`Media ${mid}: HTTP ${r.status}`);
           return r.blob();
         }),
@@ -250,13 +260,21 @@ export function createTemplateAssetFetchers(templateId: string, job: TemplateJob
 
   const fetchEffects = async (signal?: AbortSignal) => {
     const v = job.effectsVersion || '1';
-    const r = await fetch(`${base}/effects?v=${encodeURIComponent(v)}`, { signal });
+    const r = await fetch(`${base}/effects?v=${encodeURIComponent(v)}`, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal,
+    });
     if (!r.ok) return null;
     return r.json();
   };
 
   const fetchEffectFile = async (index: number, rel: string, signal?: AbortSignal) => {
-    const r = await fetch(`${base}/effect/${index}/${rel}`, { signal });
+    const r = await fetch(`${base}/effect/${index}/${rel}`, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal,
+    });
     if (!r.ok) throw new Error(`Effect file ${index}/${rel}: HTTP ${r.status}`);
     return r;
   };

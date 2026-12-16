@@ -24,12 +24,8 @@ export function ViaaAppShell({
   const router = useRouter();
   const resolverInputRef = useRef<HTMLInputElement | null>(null);
   const [kind, setKind] = useState<CatalogKind>(initialKind);
-  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(
-    initialTemplateId,
-  );
 
   const handleOpenTemplate = (id: string) => {
-    setActiveTemplateId(id);
     router.push(`/t/${encodeURIComponent(id)}`);
   };
 
@@ -41,18 +37,17 @@ export function ViaaAppShell({
     <div className="flex min-h-screen flex-col bg-[var(--anime-night)] text-[var(--anime-ink)]">
       <main className="flex-1">
         <AnimatePresence mode="wait">
-          {activeTemplateId ? (
+          {initialTemplateId ? (
             <motion.div
-              key={`studio-${activeTemplateId}`}
+              key={`studio-${initialTemplateId}`}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.16 }}
             >
               <TemplateEditorStudio
-                templateId={activeTemplateId}
+                templateId={initialTemplateId}
                 onClose={() => {
-                  setActiveTemplateId(null);
                   router.push('/');
                 }}
               />

@@ -6,6 +6,15 @@ import type {
 
 export type CatalogKind = 'all' | 'alight-motion' | 'capcut';
 
+export class TemplateHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'TemplateHttpError';
+    this.status = status;
+  }
+}
+
 export async function fetchTemplatesCatalog(params: {
   kind?: CatalogKind;
   query?: string;
@@ -25,12 +34,16 @@ export async function fetchTemplatesCatalog(params: {
 
   const res = await fetch(`/api/templates?${qs.toString()}`, {
     cache: 'no-store',
+    credentials: 'same-origin',
     signal: params.signal,
   });
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Failed to load templates (HTTP ${res.status}).`);
+    throw new TemplateHttpError(
+      err.error || `Failed to load templates (HTTP ${res.status}).`,
+      res.status,
+    );
   }
 
   return (await res.json()) as TemplatesCatalogResponse;
@@ -42,17 +55,22 @@ export async function fetchTemplateMetadata(
 ): Promise<TemplateMetadata> {
   const res = await fetch(`/api/t/${encodeURIComponent(id)}`, {
     cache: 'no-store',
+    credentials: 'same-origin',
     signal,
   });
 
   if (res.status === 404) {
-    throw new Error(
-      'Template tidak ditemukan atau tautannya sudah kedaluwarsa. Tempel ulang tautan template dari aplikasinya.'
+    throw new TemplateHttpError(
+      'Template tidak ditemukan atau tautannya sudah kedaluwarsa. Tempel ulang tautan template dari aplikasinya.',
+      404,
     );
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Failed to load template metadata (HTTP ${res.status}).`);
+    throw new TemplateHttpError(
+      err.error || `Failed to load template metadata (HTTP ${res.status}).`,
+      res.status,
+    );
   }
 
   return (await res.json()) as TemplateMetadata;
@@ -64,17 +82,22 @@ export async function fetchTemplateJob(
 ): Promise<TemplateJobPayload> {
   const res = await fetch(`/api/t/${encodeURIComponent(id)}/job`, {
     cache: 'no-store',
+    credentials: 'same-origin',
     signal,
   });
 
   if (res.status === 404) {
-    throw new Error(
-      'Data proyek template tidak bisa dibuka. Tempel ulang tautan template untuk membukanya lagi.'
+    throw new TemplateHttpError(
+      'Data proyek template tidak bisa dibuka. Tempel ulang tautan template untuk membukanya lagi.',
+      404,
     );
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Failed to load template project (HTTP ${res.status}).`);
+    throw new TemplateHttpError(
+      err.error || `Failed to load template project (HTTP ${res.status}).`,
+      res.status,
+    );
   }
 
   return (await res.json()) as TemplateJobPayload;

@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { proxyToUpstream } from '@/lib/proxy/upstream';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const maxDuration = 60;
+
 function sanitizeSegments(segments: string[]): string[] | null {
   for (const s of segments) {
     if (!s || s === '.' || s === '..' || s.includes('..') || s.includes('\\')) {
@@ -25,19 +29,11 @@ export async function GET(
   }
 
   const suffix = safeRest.length ? `/${safeRest.map(encodeURIComponent).join('/')}` : '';
-  const isImmutableAsset =
-    safeRest[0] === 'am-pack' ||
-    safeRest[0] === 'am' ||
-    safeRest[0] === 'media' ||
-    safeRest[0] === 'font' ||
-    safeRest[0] === 'effect' ||
-    safeRest[0] === 'cover' ||
-    safeRest[0] === 'preview';
 
   return proxyToUpstream(req, `/api/t/${encodeURIComponent(id)}${suffix}`, {
     timeoutMs: 45_000,
     maxRetries: 2,
-    cacheControl: isImmutableAsset ? 'public, max-age=3600' : 'private, no-store',
+    cacheControl: 'private, no-store, no-cache, must-revalidate',
   });
 }
 

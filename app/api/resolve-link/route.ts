@@ -3,6 +3,10 @@ import { proxyToUpstream } from '@/lib/proxy/upstream';
 import { parseTemplateLink } from '@/lib/api/linkParser';
 import { validateAndDetectUrl } from '@/lib/api/videoResolver';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   let rawText: string;
   try {
@@ -48,8 +52,9 @@ export async function POST(req: NextRequest) {
   });
 
   return proxyToUpstream(sanitizedReq, '/api/resolve-link', {
-    timeoutMs: 30_000,
-    maxRetries: 1,
+    timeoutMs: 55_000,
+    maxRetries: 0,
     rateLimit: 40,
+    cacheControl: 'private, no-store, no-cache, must-revalidate',
   });
 }

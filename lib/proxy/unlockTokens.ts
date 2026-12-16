@@ -58,3 +58,8 @@ export function selectUnlockTokens(tokens: UnlockToken[], templateId?: string): 
   if (!templateId) return newestFirst.slice(0, MAX_FORWARDED_WITHOUT_ID);
   return newestFirst.filter((token) => token.templateId === templateId);
 }
+
+/** Removes any stored unlock token for a template ID (used when upstream rejects it with 404). */
+export function removeUnlockToken(existing: UnlockToken[], templateId: string): UnlockToken[] {
+  return existing.filter((token) => token.templateId !== templateId);
+}

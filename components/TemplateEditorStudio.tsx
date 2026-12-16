@@ -26,7 +26,10 @@ import {
   getTemplateCoverUrl,
   getTemplatePreviewVideoUrl,
   getTemplateSlotMediaUrl,
+  TemplateHttpError,
 } from '@/lib/api/videoMetadata';
+import { importPresetLink, loadTemplateSourceUrl } from '@/lib/api/videoResolver';
+import { localizeUpstreamError } from '@/lib/api/linkParser';
 import {
   computeCenterCrop,
   decodeOrConvertPhoto,
@@ -36,6 +39,7 @@ import {
   buildAmSlotMap,
   isAlightMotionJob,
   loadEditorSnapshot,
+  pruneStaleEditorSnapshots,
   saveEditorSnapshot,
   swapSlotMediaMap,
 } from '@/lib/api/editorConfig';
@@ -87,6 +91,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   const [job, setJob] = useState<TemplateJobPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   // Slot media state
   const [slotFiles, setSlotFiles] = useState<Map<string, SlotMediaState>>(new Map());
@@ -182,6 +187,28 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   useEffect(() => {
     let cancelled = false;
     const ctrl = new AbortController();
+    pruneStaleEditorSnapshots();
+
+    async function fetchMetaAndJobWithAutoUnlock(): Promise<[TemplateMetadata, TemplateJobPayload]> {
+      try {
+        return await Promise.all([
+          fetchTemplateMetadata(templateId, ctrl.signal),
+          fetchTemplateJob(templateId, ctrl.signal),
+        ]);
+      } catch (err) {
+        const isNotFound =
+          err instanceof TemplateHttpError && err.status === 404;
+        const sourceUrl = isNotFound ? loadTemplateSourceUrl(templateId) : null;
+        if (sourceUrl && !ctrl.signal.aborted) {
+          await importPresetLink(sourceUrl, null, ctrl.signal);
+          return await Promise.all([
+            fetchTemplateMetadata(templateId, ctrl.signal),
+            fetchTemplateJob(templateId, ctrl.signal),
+          ]);
+        }
+        throw err;
+      }
+    }
 
     async function load() {
       setLoading(true);
@@ -190,10 +217,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       setPreviewFallbackVideo(false);
 
       try {
-        const [m, j] = await Promise.all([
-          fetchTemplateMetadata(templateId, ctrl.signal),
-          fetchTemplateJob(templateId, ctrl.signal),
-        ]);
+        const [m, j] = await fetchMetaAndJobWithAutoUnlock();
         if (cancelled) return;
         setMeta(m);
         setJob(j);
@@ -218,10 +242,10 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           initTexts.set(t.id, snapshot?.texts?.[t.id] ?? t.text ?? t.default ?? '');
         }
         setTextOverrides(initTexts);
+        setLoading(false);
 
-        const thumbMap = new Map<string, string>();
-        const blobMap = new Map<string, Blob>();
-        await Promise.all(
+        // Fetch default slot thumbnails progressively in background so studio opens immediately
+        void Promise.all(
           (j.slots || []).map(async (s) => {
             const mediaId = s.preview_id || s.materials?.[0] || '';
             const url = getTemplateSlotMediaUrl(
@@ -232,27 +256,41 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
               s.am_key,
             );
             try {
-              const r = await fetch(url, { signal: ctrl.signal });
-              if (r.ok) {
+              const r = await fetch(url, {
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: ctrl.signal,
+              });
+              if (r.ok && !cancelled) {
                 const b = await r.blob();
-                blobMap.set(s.key, b);
-                thumbMap.set(s.key, URL.createObjectURL(b));
+                if (cancelled) return;
+                const thumbUrl = URL.createObjectURL(b);
+                setDefaultBlobs((prev) => {
+                  const next = new Map(prev);
+                  next.set(s.key, b);
+                  return next;
+                });
+                setDefaultThumbs((prev) => {
+                  const next = new Map(prev);
+                  next.set(s.key, thumbUrl);
+                  return next;
+                });
               }
             } catch {
               // ignore individual default slot preview failure
             }
           }),
         );
-        if (!cancelled) {
-          setDefaultBlobs(blobMap);
-          setDefaultThumbs(thumbMap);
-        }
       } catch (err) {
         if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : 'Gagal memuat template.');
+          setLoadError(
+            localizeUpstreamError(
+              err instanceof Error ? err.message : undefined,
+              'Gagal memuat template.',
+            ),
+          );
+          setLoading(false);
         }
-      } finally {
-        if (!cancelled) setLoading(false);
       }
     }
 
@@ -261,7 +299,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       cancelled = true;
       ctrl.abort();
     };
-  }, [templateId]);
+  }, [templateId, reloadNonce]);
 
   // Boot live reference preview engine once template finishes loading and canvas is mounted
   useEffect(() => {
@@ -758,15 +796,25 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           <p className="mt-1.5 text-sm text-[var(--anime-error)]">
             {loadError || 'Gagal memuat data template.'}
           </p>
-          {onClose && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={onClose}
-              className="mt-5 min-h-[40px] rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] cursor-pointer"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:border-[var(--anime-accent-ink)] cursor-pointer"
             >
-              Kembali
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Coba Muat Ulang</span>
             </button>
-          )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[40px] rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] cursor-pointer"
+              >
+                Kembali
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );

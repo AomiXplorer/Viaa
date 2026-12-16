@@ -166,10 +166,45 @@ export function buildCapCutDraftWithSlots(
   return { draft: draft as Record<string, unknown>, blobs };
 }
 
+const MAX_STORED_SNAPSHOTS = 3;
+const SNAPSHOT_TTL_MS = 6 * 60 * 60 * 1000;
+
+export function pruneStaleEditorSnapshots(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const now = Date.now();
+    const entries: Array<{ key: string; updatedAt: number }> = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(EDITOR_STORAGE_PREFIX)) continue;
+      try {
+        const parsed = JSON.parse(localStorage.getItem(k) || '{}') as { updatedAt?: number };
+        const updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0;
+        if (now - updatedAt > SNAPSHOT_TTL_MS) {
+          localStorage.removeItem(k);
+        } else {
+          entries.push({ key: k, updatedAt });
+        }
+      } catch {
+        localStorage.removeItem(k);
+      }
+    }
+    if (entries.length > MAX_STORED_SNAPSHOTS) {
+      entries.sort((a, b) => b.updatedAt - a.updatedAt);
+      for (const stale of entries.slice(MAX_STORED_SNAPSHOTS)) {
+        localStorage.removeItem(stale.key);
+      }
+    }
+  } catch {
+    // Ignore storage issues
+  }
+}
+
 export function saveEditorSnapshot(snapshot: PersistedEditorSnapshot): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(`${EDITOR_STORAGE_PREFIX}${snapshot.templateId}`, JSON.stringify(snapshot));
+    pruneStaleEditorSnapshots();
   } catch {
     // Ignore storage quota issues
   }
@@ -180,7 +215,12 @@ export function loadEditorSnapshot(templateId: string): PersistedEditorSnapshot 
   try {
     const raw = localStorage.getItem(`${EDITOR_STORAGE_PREFIX}${templateId}`);
     if (!raw) return null;
-    return JSON.parse(raw) as PersistedEditorSnapshot;
+    const parsed = JSON.parse(raw) as PersistedEditorSnapshot;
+    if (parsed.updatedAt && Date.now() - parsed.updatedAt > SNAPSHOT_TTL_MS) {
+      localStorage.removeItem(`${EDITOR_STORAGE_PREFIX}${templateId}`);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

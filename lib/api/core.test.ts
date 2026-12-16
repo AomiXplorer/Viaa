@@ -126,14 +126,26 @@ test('parseTemplateLink routes TikTok and YouTube posts to the resolver', () => 
   assert.equal(youtube?.platform, 'youtube');
   assert.equal(youtube?.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
+  const shortMobileTt = parseTemplateLink('https://m.tiktok.com/t/ZSGPR3TK9/');
+  assert.equal(shortMobileTt?.kind, 'social');
+  assert.equal(shortMobileTt?.platform, 'tiktok');
+
   const unknown = parseTemplateLink('https://example.com/bukan-template');
   assert.equal(unknown, null);
 });
 
-test('localizeUpstreamError translates the resolver-only rejection', () => {
+test('localizeUpstreamError translates resolver, network, and queue conflict errors', () => {
   assert.match(
     localizeUpstreamError('Paste a valid TikTok or YouTube video link.', 'fallback'),
     /bukan video TikTok\/YouTube/i,
+  );
+  assert.match(
+    localizeUpstreamError('Failed to fetch', 'fallback'),
+    /Koneksi ke server sedang lambat/i,
+  );
+  assert.match(
+    localizeUpstreamError('You already submitted this video', 'fallback'),
+    /masih diproses di antrean server/i,
   );
   assert.equal(localizeUpstreamError(undefined, 'fallback'), 'fallback');
 });

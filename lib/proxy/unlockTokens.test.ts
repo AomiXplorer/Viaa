@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeUnlockTokens, parseUnlockTokens, selectUnlockTokens } from './unlockTokens';
+import {
+  mergeUnlockTokens,
+  parseUnlockTokens,
+  removeUnlockToken,
+  selectUnlockTokens,
+} from './unlockTokens';
 
 test('parseUnlockTokens reads the bridge cookie list and drops malformed entries', () => {
   const tokens = parseUnlockTokens(' 5732.a1b2 , broken, 5678.c3d4.5 ,,');
@@ -46,5 +51,13 @@ test('mergeUnlockTokens replaces an older token for the same template', () => {
   assert.deepEqual(
     merged.map((token) => token.value),
     ['5678.other', '5732.new'],
+  );
+});
+
+test('removeUnlockToken strips rejected tokens without touching other templates', () => {
+  const cleaned = removeUnlockToken(parseUnlockTokens('1119.dead,5678.valid'), '1119');
+  assert.deepEqual(
+    cleaned.map((token) => token.value),
+    ['5678.valid'],
   );
 });

@@ -155,7 +155,8 @@ export function classifyLink(input: string): ParsedLink | null {
   const shortTikTokHost = ['vt.tiktok.com', 'vm.tiktok.com', 'vt.tt.site', 'vm.tt.site'];
   if (
     shortTikTokHost.includes(host) ||
-    ((host === 'tiktok.com' || host === 'tt.site') && /^\/t\/[A-Za-z0-9_-]+/i.test(path)) ||
+    ((host === 'tiktok.com' || host === 'm.tiktok.com' || host === 'tt.site') &&
+      /^\/t\/[A-Za-z0-9_-]+/i.test(path)) ||
     (host === 'tt.site' && /^\/[A-Za-z0-9_-]{4,}/i.test(path))
   ) {
     return { kind: 'social', platform: 'tiktok', url: normalized, normalized };
@@ -234,7 +235,7 @@ export function isPresetLink(input: string): boolean {
 }
 
 /**
- * The upstream API answers in English with generic copy. These are the two
+ * The upstream API answers in English with generic copy. These are the
  * messages worth translating so the UI can explain what to do next.
  */
 const LINK_GUIDANCE: Record<TemplateApp, string> = {
@@ -264,11 +265,17 @@ export function localizeUpstreamError(
   if (/paste a tiktok, youtube, capcut, or alight motion link/i.test(text)) {
     return hint ? LINK_GUIDANCE[hint] : 'Tautan belum dikenali. Pastikan tautan template disalin lengkap dari aplikasinya.';
   }
+  if (/already submitted|sudah submit|duplicate|already in queue|masih diproses/i.test(text)) {
+    return 'Video ini masih diproses di antrean server. Tunggu beberapa detik lalu tekan Cari lagi.';
+  }
+  if (/failed to fetch|load failed|networkerror|network request failed|timed out|timeout|unable to reach/i.test(text)) {
+    return 'Koneksi ke server sedang lambat atau terputus. Coba klik Cari lagi.';
+  }
   if (/rate limit|too many requests/i.test(text)) {
     return 'Terlalu banyak permintaan. Tunggu beberapa detik lalu coba lagi.';
   }
   if (/not found|expired/i.test(text)) {
-    return 'Template tidak ditemukan atau tautannya sudah kedaluwarsa. Coba salin ulang tautannya.';
+    return 'Template tidak ditemukan atau tautannya belum terbaca lengkap. Coba salin ulang tautannya.';
   }
   return text;
 }
