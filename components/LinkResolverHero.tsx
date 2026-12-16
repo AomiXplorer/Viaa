@@ -419,10 +419,10 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
             )}
           </div>
 
-          {/* Right: mascot framed cleanly on desktop */}
-          <div className="hidden lg:col-span-5 lg:block">
-            <figure className="ml-auto flex w-full max-w-[330px] flex-col items-center rounded-2xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-5 pb-4 pt-3.5">
-              <figcaption className="flex w-full items-center justify-between gap-2 font-mono text-[10.5px] uppercase tracking-[0.2em] text-[var(--anime-muted)]">
+          {/* Right: mascot framed cleanly on mobile and desktop */}
+          <div className="lg:col-span-5">
+            <figure className="mx-auto flex w-full max-w-[235px] flex-col items-center rounded-2xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 pb-3 pt-3 sm:max-w-[280px] lg:ml-auto lg:mr-0 lg:max-w-[330px] lg:px-5 lg:pb-4 lg:pt-3.5">
+              <figcaption className="flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--anime-muted)] sm:text-[10.5px]">
                 <span>Maskot</span>
                 <span className="text-[var(--anime-rose-ink)]">Aomi</span>
               </figcaption>
@@ -432,7 +432,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                 alt="Maskot Aomi berjaket dengan pita pink"
                 width={410}
                 height={615}
-                className="aomi-mascot-mask mt-2 h-[320px] w-auto select-none object-contain"
+                className="aomi-mascot-mask mt-1.5 h-[205px] w-auto select-none object-contain sm:h-[250px] lg:mt-2 lg:h-[320px]"
               />
             </figure>
           </div>
