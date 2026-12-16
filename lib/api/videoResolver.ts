@@ -15,9 +15,11 @@ export interface UrlValidationResult {
 
 const SUPPORTED_HOSTS: Array<{ pattern: RegExp; platform: SourcePlatform }> = [
   { pattern: /(^|\.)tiktok\.com$/i, platform: 'tiktok' },
-  { pattern: /(^|\.)capcut\.com$/i, platform: 'capcut' },
+  { pattern: /(^|\.)tt\.site$/i, platform: 'tiktok' },
+  { pattern: /(^|\.)capcut\.(com|net)$/i, platform: 'capcut' },
   { pattern: /(^|\.)alightcreative\.com$/i, platform: 'alight-motion' },
   { pattern: /(^|\.)alight\.link$/i, platform: 'alight-motion' },
+  { pattern: /(^|\.)alight\.page\.link$/i, platform: 'alight-motion' },
   { pattern: /(^|\.)youtube\.com$/i, platform: 'youtube' },
   { pattern: /(^|\.)youtu\.be$/i, platform: 'youtube' },
 ];
@@ -165,6 +167,34 @@ export function isImportTerminalFailure(data: Pick<ImportPresetResponse, 'status
   return data.status === 'failed' || data.status === 'error';
 }
 
+export function isImportConflictError(status: number, message: string): boolean {
+  if (status === 409) return true;
+  return /already\s+(?:being\s+)?submitted|sudah\s+(?:di)?submit|duplicate|already\s+in\s+queue|masih\s+diproses/i.test(
+    message,
+  );
+}
+
+export function translateImportStep(step?: string, position?: number): string {
+  if (!step && position && position > 0) {
+    return `Menunggu antrean impor #${position}…`;
+  }
+  switch (step) {
+    case 'Importing template':
+      return 'Mengunduh data template…';
+    case 'Reading the project':
+      return 'Membaca susunan proyek…';
+    case 'Building template':
+    case 'Preparing template':
+    case 'Compiling effects':
+      return 'Menyiapkan proyek & efek template…';
+    case 'Checking fonts':
+    case 'Finding fonts':
+      return 'Memeriksa font template…';
+    default:
+      return step || 'Menyiapkan template di server…';
+  }
+}
+
 export async function pollResolveQueue(
   key: string,
   signal?: AbortSignal,
@@ -210,7 +240,7 @@ async function waitForQueueToFinish(
 
 function isQueueConflictOrNetworkFailure(status: number, message: string): boolean {
   if (status === 409 || status === 502 || status === 504) return true;
-  return /already submitted|sudah submit|duplicate|already in queue|masih diproses|timed out|timeout|failed to fetch|load failed|network/i.test(
+  return /already\s+(?:being\s+)?submitted|sudah\s+(?:di)?submit|duplicate|already\s+in\s+queue|masih\s+diproses|timed out|timeout|failed to fetch|load failed|network/i.test(
     message,
   );
 }
@@ -318,69 +348,192 @@ function rememberImportedTemplates(presetUrl: string, data: ImportPresetResponse
   }
 }
 
+const inFlightImports = new Map<string, Promise<ImportPresetResponse>>();
+
+async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new Error('Import cancelled.');
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('Import cancelled.'));
+    };
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function confirmUnlockCookie(
+  presetUrl: string,
+  signal?: AbortSignal,
+): Promise<ImportPresetResponse | null> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (signal?.aborted) return null;
+    try {
+      const confirmRes = await fetch('/api/imports', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: presetUrl }),
+        signal,
+      });
+      const confirmData = (await confirmRes.json().catch(() => null)) as ImportPresetResponse | null;
+      if (
+        confirmRes.ok &&
+        confirmData &&
+        isImportTerminalSuccess(confirmData) &&
+        (confirmData.template || confirmData.templates?.length)
+      ) {
+        return confirmData;
+      }
+      if (confirmRes.status === 409 || confirmRes.status === 429 || confirmRes.status >= 502) {
+        await sleepWithAbort(1500 + attempt * 700, signal);
+        continue;
+      }
+      return null;
+    } catch {
+      if (attempt < 3 && !signal?.aborted) {
+        await sleepWithAbort(1200, signal).catch(() => {});
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+export interface ImportPresetOptions {
+  signal?: AbortSignal;
+  onStatusChange?: (statusText: string) => void;
+}
+
 export async function importPresetLink(
   presetUrl: string,
   sourcePost?: ResolvedPost | null,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | ImportPresetOptions,
 ): Promise<ImportPresetResponse> {
-  const payload = sourcePost ? { url: presetUrl, source_post: sourcePost } : { url: presetUrl };
-  const res = await fetch('/api/imports', {
-    method: 'POST',
-    cache: 'no-store',
-    credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const options: ImportPresetOptions =
+    signalOrOptions && 'aborted' in signalOrOptions
+      ? { signal: signalOrOptions }
+      : signalOrOptions || {};
+  const { signal, onStatusChange } = options;
 
-  const data = (await res.json().catch(() => ({}))) as ImportPresetResponse;
-  if (!res.ok) {
-    throw new Error(data.error || `Template import failed (HTTP ${res.status}).`);
+  // Deduplicate simultaneous imports of the exact same URL in this tab
+  const existing = inFlightImports.get(presetUrl);
+  if (existing && !signal) {
+    return existing;
   }
 
-  // If queued/processing, poll /api/imports/:id until upstream finishes writing the project files
-  if (!isImportTerminalSuccess(data) && data.id) {
-    const completed = await pollImportJob(data.id, signal);
-    rememberImportedTemplates(presetUrl, completed);
+  const runImport = async (): Promise<ImportPresetResponse> => {
+    const payload = sourcePost ? { url: presetUrl, source_post: sourcePost } : { url: presetUrl };
+    const maxConflictRetries = 12;
 
-    // Follow-up POST after job finishes guarantees upstream issues Set-Cookie unlock
-    if (completed.template) {
-      try {
-        const confirmRes = await fetch('/api/imports', {
-          method: 'POST',
-          cache: 'no-store',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ url: presetUrl }),
-          signal,
-        });
-        if (confirmRes.ok) {
-          const confirmData = (await confirmRes.json().catch(() => null)) as ImportPresetResponse | null;
-          if (confirmData && isImportTerminalSuccess(confirmData) && (confirmData.template || confirmData.templates?.length)) {
-            rememberImportedTemplates(presetUrl, confirmData);
-            return confirmData;
+    for (let attempt = 0; attempt <= maxConflictRetries; attempt++) {
+      if (signal?.aborted) throw new Error('Import cancelled.');
+
+      const res = await fetch('/api/imports', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+
+      const data = (await res.json().catch(() => ({}))) as ImportPresetResponse & {
+        message?: string;
+      };
+
+      if (!res.ok) {
+        const errMsg = data.error || data.message || `Template import failed (HTTP ${res.status}).`;
+
+        // Upstream returns 409 "This template is already being submitted." while an
+        // identical import is currently building. If it returned an id, poll it;
+        // otherwise wait with backoff until the in-flight build completes.
+        if (isImportConflictError(res.status, errMsg) && attempt < maxConflictRetries) {
+          if (data.id) {
+            onStatusChange?.('Menunggu proses impor yang sedang berjalan…');
+            const completed = await pollImportJob(data.id, signal, onStatusChange);
+            rememberImportedTemplates(presetUrl, completed);
+            if (completed.template) {
+              const confirmed = await confirmUnlockCookie(presetUrl, signal);
+              if (confirmed) {
+                rememberImportedTemplates(presetUrl, confirmed);
+                return confirmed;
+              }
+            }
+            return completed;
+          }
+
+          if (data.template || data.templates?.length) {
+            rememberImportedTemplates(presetUrl, data);
+            return data;
+          }
+
+          onStatusChange?.('Template sedang diproses di server, menunggu selesai…');
+          const waitMs = Math.min(3500, 2000 + attempt * 350);
+          await sleepWithAbort(waitMs, signal);
+          continue;
+        }
+
+        if ((res.status === 429 || res.status >= 502) && attempt < 2) {
+          await sleepWithAbort(1500 + attempt * 800, signal);
+          continue;
+        }
+
+        throw new Error(errMsg);
+      }
+
+      // If queued/building/processing, poll /api/imports/:id until upstream finishes writing the project files
+      if (!isImportTerminalSuccess(data) && data.id) {
+        onStatusChange?.(translateImportStep(data.step, data.position));
+        const completed = await pollImportJob(data.id, signal, onStatusChange);
+        rememberImportedTemplates(presetUrl, completed);
+
+        // Follow-up POST after job finishes guarantees upstream issues Set-Cookie unlock
+        if (completed.template) {
+          const confirmed = await confirmUnlockCookie(presetUrl, signal);
+          if (confirmed) {
+            rememberImportedTemplates(presetUrl, confirmed);
+            return confirmed;
           }
         }
-      } catch {
-        // Keep the polled completion payload if confirmation call fails
+        return completed;
       }
-    }
-    return completed;
-  }
 
-  rememberImportedTemplates(presetUrl, data);
-  return data;
+      rememberImportedTemplates(presetUrl, data);
+      return data;
+    }
+
+    throw new Error('Template sedang diproses di antrean server. Tunggu beberapa detik lalu coba lagi.');
+  };
+
+  const promise = runImport().finally(() => {
+    if (inFlightImports.get(presetUrl) === promise) {
+      inFlightImports.delete(presetUrl);
+    }
+  });
+  inFlightImports.set(presetUrl, promise);
+  return promise;
 }
 
 export async function pollImportJob(
   importId: string,
   signal?: AbortSignal,
+  onStatusChange?: (statusText: string) => void,
 ): Promise<ImportPresetResponse> {
   const maxAttempts = 45;
   let notFoundRetries = 0;
   for (let i = 0; i < maxAttempts; i++) {
     if (signal?.aborted) throw new Error('Import cancelled.');
-    await new Promise((r) => setTimeout(r, Math.min(2500, 900 + i * 200)));
+    await sleepWithAbort(Math.min(2500, 900 + i * 200), signal);
 
     const res = await fetch(`/api/imports/${encodeURIComponent(importId)}`, {
       cache: 'no-store',
@@ -388,9 +541,9 @@ export async function pollImportJob(
       signal,
     });
     if (res.status === 404) {
-      if (notFoundRetries < 1) {
+      if (notFoundRetries < 2) {
         notFoundRetries += 1;
-        await new Promise((r) => setTimeout(r, 600));
+        await sleepWithAbort(800, signal);
         continue;
       }
       throw new Error('Antrean impor tidak ditemukan atau sudah kedaluwarsa.');
@@ -404,6 +557,7 @@ export async function pollImportJob(
     if (isImportTerminalSuccess(data)) {
       return data;
     }
+    onStatusChange?.(translateImportStep(data.step, data.position));
   }
   throw new Error('Waktu tunggu impor template habis. Silakan coba lagi.');
 }

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  extractNamedCookies,
   mergeUnlockTokens,
+  parseGuestToken,
   parseUnlockTokens,
   selectUnlockTokens,
+  splitSetCookieHeader,
 } from './unlockTokens';
 
 const ALLOWED_UPSTREAM_ORIGIN =
@@ -13,6 +16,8 @@ export const DEFAULT_RELEASE_HASH =
 
 const COOKIE_BRIDGE_NAME = 'tv_unlocked';
 const UPSTREAM_COOKIE_NAME = 'templateviral_unlocked';
+const GUEST_COOKIE_BRIDGE_NAME = 'tv_guest';
+const UPSTREAM_GUEST_COOKIE_NAME = 'templateviral_guest';
 const NO_STORE_HEADER = 'private, no-store, no-cache, must-revalidate';
 
 // Bounded sliding-window rate limiter to prevent memory leaks and abuse
@@ -91,6 +96,11 @@ export function extractUnlockedCookieFromRequest(
   return selected.map((token) => `${UPSTREAM_COOKIE_NAME}=${token.value}`).join('; ');
 }
 
+export function extractGuestCookieFromRequest(req: NextRequest): string | null {
+  const token = parseGuestToken(req.cookies.get(GUEST_COOKIE_BRIDGE_NAME)?.value);
+  return token ? `${UPSTREAM_GUEST_COOKIE_NAME}=${token}` : null;
+}
+
 /** `/api/t/<id>/...` carries the template the request needs unlocked. */
 export function templateIdFromUpstreamPath(upstreamPath: string): string | undefined {
   const match = /^\/api\/t\/([^/]+)/.exec(upstreamPath);
@@ -103,14 +113,31 @@ export function templateIdFromUpstreamPath(upstreamPath: string): string | undef
 }
 
 export function parseUpstreamUnlockedCookies(setCookieHeaders: string[]): string[] {
-  const found: string[] = [];
-  for (const header of setCookieHeaders) {
-    const match = header.match(/templateviral_unlocked=([^;\s]+)/);
-    if (match?.[1] && /^[a-zA-Z0-9_.:-]+$/.test(match[1])) {
-      found.push(match[1]);
-    }
+  return extractNamedCookies(setCookieHeaders, UPSTREAM_COOKIE_NAME);
+}
+
+export function parseUpstreamGuestCookie(setCookieHeaders: string[]): string | null {
+  const values = extractNamedCookies(setCookieHeaders, UPSTREAM_GUEST_COOKIE_NAME);
+  for (let i = values.length - 1; i >= 0; i--) {
+    const valid = parseGuestToken(values[i]);
+    if (valid) return valid;
   }
-  return found;
+  return null;
+}
+
+function getAllSetCookies(headers: Headers): string[] {
+  const getSetCookie = (headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
+  if (typeof getSetCookie === 'function') {
+    const list = getSetCookie.call(headers);
+    if (Array.isArray(list) && list.length > 0) return list;
+  }
+  return splitSetCookieHeader(headers.get('set-cookie'));
+}
+
+function isHttpsRequest(req: NextRequest): boolean {
+  const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+  if (xfProto) return xfProto === 'https';
+  return req.nextUrl.protocol === 'https:';
 }
 
 export async function fetchWithBackoff(
@@ -159,6 +186,7 @@ export async function proxyToUpstream(
     isReleaseAsset?: boolean;
     rateLimit?: number;
     forwardUnlockCookie?: boolean;
+    forwardGuestCookie?: boolean;
   } = {},
 ): Promise<NextResponse> {
   const ip = getClientIp(req);
@@ -199,12 +227,24 @@ export async function proxyToUpstream(
   headers.set('origin', ALLOWED_UPSTREAM_ORIGIN);
   headers.set('referer', `${ALLOWED_UPSTREAM_ORIGIN}/`);
 
+  const cookieParts: string[] = [];
+  if (options.forwardGuestCookie !== false && !options.isReleaseAsset) {
+    const guestCookie = extractGuestCookieFromRequest(req);
+    if (guestCookie) {
+      cookieParts.push(guestCookie);
+    }
+  }
+
   const targetTemplateId = templateIdFromUpstreamPath(upstreamPath);
   if (options.forwardUnlockCookie !== false && targetTemplateId) {
     const upstreamCookie = extractUnlockedCookieFromRequest(req, targetTemplateId);
     if (upstreamCookie) {
-      headers.set('cookie', upstreamCookie);
+      cookieParts.push(upstreamCookie);
     }
+  }
+
+  if (cookieParts.length > 0) {
+    headers.set('cookie', cookieParts.join('; '));
   }
 
   let body: ArrayBuffer | undefined;
@@ -282,16 +322,16 @@ export async function proxyToUpstream(
   resHeaders.set('cross-origin-resource-policy', 'same-origin');
   resHeaders.set('x-content-type-options', 'nosniff');
 
-  // Bridge any Set-Cookie: templateviral_unlocked into our own HttpOnly cookie
-  const getSetCookie = (upstreamRes.headers as unknown as { getSetCookie?: () => string[] })
-    .getSetCookie;
-  const setCookies = typeof getSetCookie === 'function' ? getSetCookie.call(upstreamRes.headers) : [];
+  const setCookies = getAllSetCookies(upstreamRes.headers);
   const newlyUnlocked = parseUpstreamUnlockedCookies(setCookies);
+  const newGuestToken = parseUpstreamGuestCookie(setCookies);
 
   const response = new NextResponse(upstreamRes.body, {
     status: upstreamRes.status,
     headers: resHeaders,
   });
+
+  const secureCookie = isHttpsRequest(req);
 
   if (newlyUnlocked.length > 0) {
     const existingTokens = parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value);
@@ -301,7 +341,17 @@ export async function proxyToUpstream(
       sameSite: 'lax',
       path: '/',
       maxAge: 60 * 60 * 24 * 30,
-      secure: process.env.NODE_ENV === 'production',
+      secure: secureCookie,
+    });
+  }
+
+  if (newGuestToken) {
+    response.cookies.set(GUEST_COOKIE_BRIDGE_NAME, newGuestToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 365,
+      secure: secureCookie,
     });
   }
 

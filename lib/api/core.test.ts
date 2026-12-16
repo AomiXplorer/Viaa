@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  isImportConflictError,
   isImportTerminalFailure,
   isImportTerminalSuccess,
+  translateImportStep,
   validateAndDetectUrl,
 } from './videoResolver';
 import { localizeUpstreamError, parseTemplateLink } from './linkParser';
@@ -151,12 +153,35 @@ test('localizeUpstreamError translates resolver, network, and queue conflict err
     localizeUpstreamError('You already submitted this video', 'fallback'),
     /masih diproses di antrean server/i,
   );
+  assert.match(
+    localizeUpstreamError('This template is already being submitted.', 'fallback'),
+    /masih diproses di antrean server/i,
+  );
+  assert.match(
+    localizeUpstreamError('no such import', 'fallback'),
+    /Antrean impor sudah kedaluwarsa/i,
+  );
   assert.equal(localizeUpstreamError(undefined, 'fallback'), 'fallback');
+});
+
+test('import conflict detection and step translation handle upstream queue states', () => {
+  assert.equal(isImportConflictError(409, 'Something else'), true);
+  assert.equal(isImportConflictError(400, 'This template is already being submitted.'), true);
+  assert.equal(isImportConflictError(400, 'Invalid link'), false);
+  assert.match(translateImportStep('Building template'), /Menyiapkan proyek/i);
+  assert.match(translateImportStep(undefined, 2), /#2/);
+});
+
+test('validateAndDetectUrl accepts tt.site, capcut.net, and alight.page.link hosts', () => {
+  assert.equal(validateAndDetectUrl('https://vt.tt.site/ZSGako2ju/').platform, 'tiktok');
+  assert.equal(validateAndDetectUrl('https://www.capcut.net/template-detail/7279388914389978375').platform, 'capcut');
+  assert.equal(validateAndDetectUrl('https://alight.page.link/abc123').platform, 'alight-motion');
 });
 
 test('import terminal status helpers only complete on terminal statuses', () => {
   assert.equal(isImportTerminalSuccess({ status: 'queued' }), false);
   assert.equal(isImportTerminalSuccess({ status: 'processing' }), false);
+  assert.equal(isImportTerminalSuccess({ status: 'building' }), false);
   assert.equal(isImportTerminalSuccess({ status: 'running' }), false);
   assert.equal(isImportTerminalSuccess({ status: 'exists' }), true);
   assert.equal(isImportTerminalSuccess({ status: 'done' }), true);

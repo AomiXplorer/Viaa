@@ -22,7 +22,7 @@ export async function generateMetadata({
   let meta: TemplateMetaResponse | null = null;
 
   try {
-    const url = buildUpstreamUrl(`/api/t/${encodeURIComponent(id)}/meta`);
+    const url = buildUpstreamUrl(`/api/t/${encodeURIComponent(id)}`);
     const upstreamOrigin = new URL(url).origin;
     const res = await fetch(url, {
       cache: 'no-store',

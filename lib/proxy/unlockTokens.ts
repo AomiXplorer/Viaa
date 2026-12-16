@@ -5,15 +5,21 @@
  * behind whichever token was stored first, and `/api/t/<id>` answers 404 for a
  * template that was imported a moment earlier.
  *
- * Everything here keeps the bridge cookie as a comma list (oldest first) and
- * picks exactly the token the request needs, newest first.
+ * Upstream also issues `templateviral_guest=<token>` when queueing imports so
+ * subsequent `GET /api/imports/:id` polls and guest-owned templates stay bound
+ * to the visitor session.
+ *
+ * Everything here keeps the unlock bridge cookie as a comma list (oldest first)
+ * and picks exactly the token the request needs, newest first.
  */
+
 export interface UnlockToken {
   templateId: string;
   value: string;
 }
 
 const TOKEN_SHAPE = /^[a-zA-Z0-9_.:-]+$/;
+const GUEST_SHAPE = /^[a-zA-Z0-9_.:-]{16,256}$/;
 const MAX_STORED_TOKENS = 20;
 const MAX_FORWARDED_WITHOUT_ID = 4;
 
@@ -62,4 +68,34 @@ export function selectUnlockTokens(tokens: UnlockToken[], templateId?: string): 
 /** Removes any stored unlock token for a template ID (used when upstream rejects it with 404). */
 export function removeUnlockToken(existing: UnlockToken[], templateId: string): UnlockToken[] {
   return existing.filter((token) => token.templateId !== templateId);
+}
+
+/** Validates a guest session token bridged from `templateviral_guest`. */
+export function parseGuestToken(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!GUEST_SHAPE.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** Splits Set-Cookie headers safely, falling back when `getSetCookie()` is unavailable. */
+export function splitSetCookieHeader(combined: string | null): string[] {
+  if (!combined) return [];
+  return combined
+    .split(/,(?=\s*[a-zA-Z0-9_.-]+=)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function extractNamedCookies(setCookieHeaders: string[], cookieName: string): string[] {
+  const found: string[] = [];
+  const escaped = cookieName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(?:^|[,;\\s])${escaped}=([^;\\s]+)`);
+  for (const header of setCookieHeaders) {
+    const match = header.match(pattern);
+    if (match?.[1] && TOKEN_SHAPE.test(match[1])) {
+      found.push(match[1]);
+    }
+  }
+  return found;
 }

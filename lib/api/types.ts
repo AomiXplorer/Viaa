@@ -56,6 +56,7 @@ export interface ResolvedPreset {
     title: string;
     ratio: string;
     status: string;
+    projects?: Array<{ id: string; title: string; ratio: string }>;
   };
   awaiting_review?: boolean;
 }
@@ -86,10 +87,12 @@ export interface ResolveQueueStatus {
 }
 
 export interface ImportPresetResponse {
-  status: 'exists' | 'queued' | 'processing' | 'done' | 'ready' | 'failed' | string;
+  status: 'exists' | 'queued' | 'building' | 'processing' | 'done' | 'ready' | 'failed' | 'error' | string;
   id?: string;
   template?: string;
   title?: string;
+  step?: string;
+  position?: number;
   templates?: Array<{ id: string; title: string; ratio: string }>;
   missing_fonts?: string[];
   error?: string;

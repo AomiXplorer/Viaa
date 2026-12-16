@@ -265,11 +265,17 @@ export function localizeUpstreamError(
   if (/paste a tiktok, youtube, capcut, or alight motion link/i.test(text)) {
     return hint ? LINK_GUIDANCE[hint] : 'Tautan belum dikenali. Pastikan tautan template disalin lengkap dari aplikasinya.';
   }
-  if (/already submitted|sudah submit|duplicate|already in queue|masih diproses/i.test(text)) {
-    return 'Video ini masih diproses di antrean server. Tunggu beberapa detik lalu tekan Cari lagi.';
+  if (/already\s+(?:being\s+)?submitted|sudah\s+(?:di)?submit|duplicate|already\s+in\s+queue|masih\s+diproses/i.test(text)) {
+    return 'Template atau video ini masih diproses di antrean server. Tunggu beberapa detik lalu coba lagi.';
+  }
+  if (/no such import|import expired/i.test(text)) {
+    return 'Antrean impor sudah kedaluwarsa. Tempel ulang tautan templatenya untuk mencoba lagi.';
+  }
+  if (/could not import this template/i.test(text)) {
+    return 'Template ini tidak bisa diimpor. Periksa kembali tautan dari CapCut atau Alight Motion lalu coba lagi.';
   }
   if (/failed to fetch|load failed|networkerror|network request failed|timed out|timeout|unable to reach/i.test(text)) {
-    return 'Koneksi ke server sedang lambat atau terputus. Coba klik Cari lagi.';
+    return 'Koneksi ke server sedang lambat atau terputus. Coba klik lagi sebentar.';
   }
   if (/rate limit|too many requests/i.test(text)) {
     return 'Terlalu banyak permintaan. Tunggu beberapa detik lalu coba lagi.';

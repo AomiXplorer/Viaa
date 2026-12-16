@@ -47,6 +47,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
   const [urlInput, setUrlInput] = useState('');
   const [stage, setStage] = useState<Stage>('idle');
   const [importingId, setImportingId] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
   const [queueStatus, setQueueStatus] = useState<ResolveQueueStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ResultState>(null);
@@ -75,8 +76,11 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
     // TikTok / YouTube posts need the resolver scan.
     if (link.kind === 'template') {
       setStage('importing');
+      setImportStatus(null);
       try {
-        const imported = await importPresetLink(link.url);
+        const imported = await importPresetLink(link.url, null, {
+          onStatusChange: setImportStatus,
+        });
         const variants: TemplateVariant[] = imported.templates?.length
           ? imported.templates
           : imported.template
@@ -104,6 +108,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
         );
       } finally {
         setStage('idle');
+        setImportStatus(null);
       }
       return;
     }
@@ -132,13 +137,53 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
 
   const handleSelectPreset = async (preset: ResolvedPreset) => {
     setError(null);
+    setImportStatus(null);
+    const existing = preset.existing_template;
+    const isMultiProject = Boolean(existing?.projects && existing.projects.length > 1);
+    const sourcePost = result?.kind === 'social' ? result.data.post || null : null;
+
+    if (existing?.id) {
+      saveTemplateSourceUrl(existing.id, preset.link);
+    }
+
+    // Single-project templates returned by resolve-link already carry an unlock
+    // cookie from upstream; open right away and refresh source_post in background.
+    if (
+      existing?.id &&
+      !isMultiProject &&
+      existing.status !== 'queued' &&
+      existing.status !== 'building'
+    ) {
+      void importPresetLink(preset.link, sourcePost).catch(() => {});
+      onOpenTemplate(existing.id);
+      return;
+    }
+
     setImportingId(preset.id);
     try {
-      const imported = await importPresetLink(
-        preset.link,
-        result?.kind === 'social' ? result.data.post || null : null,
-      );
-      const targetId = imported.template || preset.existing_template?.id;
+      const imported = await importPresetLink(preset.link, sourcePost, {
+        onStatusChange: setImportStatus,
+      });
+
+      const variants: TemplateVariant[] = imported.templates?.length
+        ? imported.templates
+        : imported.template
+          ? [{ id: imported.template, title: imported.title || preset.title, ratio: undefined }]
+          : [];
+
+      if (variants.length > 1) {
+        for (const variant of variants) {
+          saveTemplateSourceUrl(variant.id, preset.link);
+        }
+        setResult({
+          kind: 'template',
+          title: imported.title || preset.title,
+          templates: variants,
+        });
+        return;
+      }
+
+      const targetId = variants[0]?.id || imported.template || existing?.id;
       if (!targetId) {
         throw new Error('Template gagal dimuat.');
       }
@@ -153,6 +198,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
       );
     } finally {
       setImportingId(null);
+      setImportStatus(null);
     }
   };
 
@@ -170,11 +216,12 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
         : 'Mencari…';
 
   const stageLabel =
-    stage === 'importing'
+    importStatus ||
+    (stage === 'importing'
       ? 'Membuka template dan menyiapkan editor…'
       : stage === 'searching'
         ? 'Memindai video untuk preset CapCut & Alight Motion…'
-        : '';
+        : '');
 
   return (
     <section

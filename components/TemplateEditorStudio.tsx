@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,8 +29,13 @@ import {
   getTemplateSlotMediaUrl,
   TemplateHttpError,
 } from '@/lib/api/videoMetadata';
-import { importPresetLink, loadTemplateSourceUrl } from '@/lib/api/videoResolver';
-import { localizeUpstreamError } from '@/lib/api/linkParser';
+import {
+  importPresetLink,
+  loadTemplateSourceUrl,
+  resolveVideoLink,
+  saveTemplateSourceUrl,
+} from '@/lib/api/videoResolver';
+import { localizeUpstreamError, parseTemplateLink } from '@/lib/api/linkParser';
 import {
   computeCenterCrop,
   decodeOrConvertPhoto,
@@ -87,11 +93,15 @@ function fmtTimecode(us: number): string {
 }
 
 export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStudioProps) {
+  const router = useRouter();
   const [meta, setMeta] = useState<TemplateMetadata | null>(null);
   const [job, setJob] = useState<TemplateJobPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [recoveryInput, setRecoveryInput] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
   // Slot media state
   const [slotFiles, setSlotFiles] = useState<Map<string, SlotMediaState>>(new Map());
@@ -207,19 +217,22 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
 
         const sourceUrl = loadTemplateSourceUrl(templateId);
         if (sourceUrl) {
-          await importPresetLink(sourceUrl, null, ctrl.signal);
-          await new Promise((r) => setTimeout(r, 250));
-          try {
-            return await fetchPair();
-          } catch (retryErr) {
-            const stillNotFound =
-              retryErr instanceof TemplateHttpError && retryErr.status === 404;
-            if (!stillNotFound || ctrl.signal.aborted) throw retryErr;
+          await importPresetLink(sourceUrl, null, { signal: ctrl.signal });
+          for (const delay of [300, 900]) {
+            await new Promise((r) => setTimeout(r, delay));
+            if (ctrl.signal.aborted) throw err;
+            try {
+              return await fetchPair();
+            } catch (retryErr) {
+              const stillNotFound =
+                retryErr instanceof TemplateHttpError && retryErr.status === 404;
+              if (!stillNotFound || ctrl.signal.aborted) throw retryErr;
+            }
           }
         }
 
         // Brief fallback wait in case upstream just finished writing the project payload
-        await new Promise((r) => setTimeout(r, 700));
+        await new Promise((r) => setTimeout(r, 800));
         if (ctrl.signal.aborted) throw err;
         return await fetchPair();
       }
@@ -800,6 +813,72 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
     );
   }
 
+  const handleInlineUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (recovering) return;
+    setRecoveryError(null);
+
+    const parsed = parseTemplateLink(recoveryInput.trim());
+    if (!parsed) {
+      setRecoveryError(
+        'Tempel tautan Alight Motion, CapCut, TikTok, atau YouTube yang valid.',
+      );
+      return;
+    }
+
+    setRecovering(true);
+    try {
+      let targetUrl = parsed.url;
+      let fallbackExistingId: string | undefined;
+      if (parsed.kind === 'social') {
+        const resolved = await resolveVideoLink(parsed.url);
+        const match =
+          resolved.presets?.find((p) => String(p.existing_template?.id) === templateId) ||
+          resolved.presets?.[0];
+        if (!match?.link) {
+          throw new Error('Tidak menemukan tautan preset dari video tersebut.');
+        }
+        targetUrl = match.link;
+        if (match.existing_template?.id) {
+          fallbackExistingId = String(match.existing_template.id);
+        }
+      }
+
+      const imported = await importPresetLink(targetUrl);
+      const unlockedIds = [
+        ...(imported.template ? [String(imported.template)] : []),
+        ...(imported.templates?.map((t) => String(t.id)) || []),
+      ];
+      if (!unlockedIds.length && fallbackExistingId) {
+        unlockedIds.push(fallbackExistingId);
+      }
+      if (!unlockedIds.length) {
+        throw new Error('Template dari tautan tersebut belum tersedia.');
+      }
+
+      for (const id of unlockedIds) {
+        saveTemplateSourceUrl(id, targetUrl);
+      }
+      setRecoveryInput('');
+
+      if (unlockedIds.includes(templateId)) {
+        setReloadNonce((n) => n + 1);
+      } else {
+        router.push(`/t/${unlockedIds[0]}`);
+      }
+    } catch (err) {
+      setRecoveryError(
+        localizeUpstreamError(
+          err instanceof Error ? err.message : undefined,
+          'Gagal membuka ulang template dari tautan tersebut.',
+          parsed.kind === 'template' ? parsed.app : undefined,
+        ),
+      );
+    } finally {
+      setRecovering(false);
+    }
+  };
+
   if (loadError || !meta || !job) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16">
@@ -811,11 +890,51 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           <p className="mt-1.5 text-sm text-[var(--anime-error)]">
             {loadError || 'Gagal memuat data template.'}
           </p>
+
+          <form onSubmit={handleInlineUnlock} className="mt-5 text-left">
+            <label
+              htmlFor="recovery-link-input"
+              className="mb-1.5 block text-xs font-medium text-[var(--anime-secondary)]"
+            >
+              Tempel ulang tautan template atau video asalnya untuk membuka:
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="recovery-link-input"
+                type="text"
+                inputMode="url"
+                value={recoveryInput}
+                onChange={(e) => setRecoveryInput(e.target.value)}
+                placeholder="https://alightcreative.com/am/share/..."
+                className="min-h-[44px] flex-1 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-3 text-sm text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:border-[var(--anime-accent-ink)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={recovering}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] disabled:opacity-60 cursor-pointer"
+              >
+                {recovering ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Membuka…</span>
+                  </>
+                ) : (
+                  <span>Buka Tautan</span>
+                )}
+              </button>
+            </div>
+            {recoveryError && (
+              <p role="alert" className="mt-2 text-xs text-[var(--anime-error)]">
+                {recoveryError}
+              </p>
+            )}
+          </form>
+
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => setReloadNonce((n) => n + 1)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:border-[var(--anime-accent-ink)] cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:border-[var(--anime-accent-ink)] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Coba Muat Ulang</span>
@@ -824,7 +943,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[40px] rounded-lg bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] cursor-pointer"
+                className="min-h-[44px] rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:border-[var(--anime-accent-ink)] cursor-pointer"
               >
                 Kembali
               </button>
