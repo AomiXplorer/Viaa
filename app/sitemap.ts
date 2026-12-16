@@ -13,25 +13,28 @@ interface UpstreamCatalogPage {
   next?: string | null;
 }
 
-async function fetchTemplateIdsForSitemap(maxPages = 2): Promise<string[]> {
+async function fetchTemplateIdsForSitemap(maxPages = 5): Promise<string[]> {
   const ids: string[] = [];
   const seen = new Set<string>();
+  const upstreamOrigin = new URL(buildUpstreamUrl('/')).origin;
   let cursor: string | null = null;
+  const deadline = Date.now() + 6500;
 
   for (let page = 0; page < maxPages; page++) {
+    if (Date.now() > deadline) break;
     try {
-      const qs = new URLSearchParams({
-        kind: 'all',
-        limit: '100',
-      });
+      const qs = new URLSearchParams({ kind: 'all' });
       if (cursor) qs.set('cursor', cursor);
 
       const url = buildUpstreamUrl('/api/templates', `?${qs.toString()}`);
       const res = await fetch(url, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4500),
         headers: {
           Accept: 'application/json',
+          Origin: upstreamOrigin,
+          Referer: `${upstreamOrigin}/`,
+          'User-Agent': 'ViaaSitemapBot/1.0 (+https://viaa-eight.vercel.app)',
         },
       });
       if (!res.ok) break;

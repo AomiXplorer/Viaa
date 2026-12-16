@@ -23,10 +23,15 @@ export async function generateMetadata({
 
   try {
     const url = buildUpstreamUrl(`/api/t/${encodeURIComponent(id)}/meta`);
+    const upstreamOrigin = new URL(url).origin;
     const res = await fetch(url, {
       cache: 'no-store',
       signal: AbortSignal.timeout(2500),
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        Origin: upstreamOrigin,
+        Referer: `${upstreamOrigin}/`,
+      },
     });
     if (res.ok) {
       meta = (await res.json()) as TemplateMetaResponse;
