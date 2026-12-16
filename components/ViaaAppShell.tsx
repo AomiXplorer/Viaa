@@ -89,7 +89,7 @@ export function ViaaAppShell({
               />
               <div className="leading-tight">
                 <p className="text-sm font-semibold text-[var(--anime-ink)]">viaa</p>
-                <p className="text-[11px] text-[var(--anime-muted)]">
+                <p className="text-xs text-[var(--anime-muted)]">
                   Create By RendyZ &amp; AomiX
                 </p>
               </div>
@@ -100,7 +100,7 @@ export function ViaaAppShell({
                 href={AOMIX_WHATSAPP_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[var(--anime-rule)] px-3 py-1.5 font-semibold text-[var(--anime-ink)] transition-colors hover:border-[var(--anime-accent-ink)] hover:text-[var(--anime-accent-ink)]"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[var(--anime-rule)] px-3 py-1.5 font-semibold text-[var(--anime-ink)] transition-colors hover:border-[var(--anime-edge)]"
               >
                 <span>Credit: AomiX</span>
                 <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />

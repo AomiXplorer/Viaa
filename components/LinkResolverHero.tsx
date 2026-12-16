@@ -228,10 +228,6 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
       aria-labelledby="hero-heading"
       className="relative overflow-hidden bg-[var(--anime-night)]"
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[340px] bg-[radial-gradient(ellipse_65%_70%_at_50%_0%,rgba(225,29,72,0.13),transparent_72%)]"
-      />
       <div className="relative mx-auto max-w-[1248px] px-4 pb-6 pt-8 sm:px-6 sm:pb-7 sm:pt-12">
         <div className="grid grid-cols-1 items-center gap-9 lg:grid-cols-12 lg:gap-12">
           {/* Left: TypeGarden headline + clean link resolver */}
@@ -241,13 +237,13 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
             <form onSubmit={handleSubmit} className="mt-7 sm:mt-8">
               <label
                 htmlFor="video-link-input"
-                className="mb-2.5 block text-[15px] font-bold tracking-tight text-[var(--anime-ink)] sm:text-base"
+                className="mb-2 block text-[15px] font-semibold text-[var(--anime-ink)] sm:text-base"
               >
                 Bikin template dari link
               </label>
 
               <div
-                className={`relative overflow-hidden rounded-2xl border bg-[var(--anime-paper)] p-3 transition-colors sm:p-3.5 ${
+                className={`relative overflow-hidden rounded-2xl border bg-[var(--anime-paper)] p-2 transition-colors ${
                   busy
                     ? 'border-[var(--anime-accent-ink)]'
                     : 'border-[var(--anime-rule)] focus-within:border-[var(--anime-accent-ink)]'
@@ -255,7 +251,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
               >
                 {busy && <span className="viaa-sweep" aria-hidden="true" />}
 
-                <div className="flex min-h-[48px] items-center gap-3 px-2">
+                <div className="flex min-h-12 items-center gap-3 px-3">
                   <Link2
                     className="h-[18px] w-[18px] shrink-0 text-[var(--anime-muted)]"
                     aria-hidden="true"
@@ -269,10 +265,10 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                     spellCheck={false}
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="Tempel link video atau template..."
+                    placeholder="Tempel link video atau template"
                     aria-label="Tautan template atau video"
                     aria-describedby="resolver-hint"
-                    className="h-[46px] w-full min-w-0 bg-transparent text-[15px] text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:outline-none"
+                    className="h-12 w-full min-w-0 bg-transparent text-[15px] text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:outline-none"
                   />
                   {urlInput.length > 0 && !busy && (
                     <button
@@ -296,7 +292,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                   disabled={busy}
                   whileTap={reduceMotion || busy ? undefined : { scale: 0.985 }}
                   transition={{ duration: 0.12 }}
-                  className="mt-2.5 inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--anime-mint)] px-6 text-[15px] font-bold tracking-tight text-[var(--anime-mint-dark)] transition-colors hover:bg-[var(--anime-mint-hover)] disabled:cursor-progress"
+                  className="mt-2 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--anime-mint)] px-6 text-[15px] font-semibold text-[var(--anime-mint-dark)] transition-colors hover:bg-[var(--anime-mint-hover)] disabled:cursor-progress"
                 >
                   {busy ? (
                     <>
@@ -311,10 +307,10 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
 
               <p
                 id="resolver-hint"
-                className="mx-auto mt-3.5 max-w-md text-center text-[12.5px] leading-relaxed text-[var(--anime-muted)] sm:text-[13px]"
+                className="mx-auto mt-3 max-w-md text-center text-xs leading-relaxed text-[var(--anime-muted)] sm:text-[13px]"
               >
                 Bisa dari link CapCut, Alight Motion, atau video TikTok &amp; YouTube yang ada link
-                templatenya.
+                templatenya
               </p>
             </form>
 
@@ -342,7 +338,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                 data-testid="resolved-result-panel"
                 className="mt-4 rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-4"
               >
-                <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-[var(--anime-muted)]">
+                <p className="text-xs text-[var(--anime-muted)]">
                   Beberapa proyek di paket ini
                 </p>
                 {result.title && (
@@ -356,7 +352,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                       <button
                         type="button"
                         onClick={() => onOpenTemplate(variant.id)}
-                        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] px-3 py-2.5 text-left transition-colors hover:border-[var(--anime-accent-ink)]"
+                        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] px-3 py-2.5 text-left transition-colors hover:border-[var(--anime-edge)]"
                       >
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-semibold text-[var(--anime-ink)]">
@@ -369,7 +365,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                           )}
                         </span>
                         <ArrowRight
-                          className="h-4 w-4 shrink-0 text-[var(--anime-accent-ink)]"
+                          className="h-4 w-4 shrink-0 text-[var(--anime-secondary)]"
                           aria-hidden="true"
                         />
                       </button>
@@ -475,18 +471,14 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
 
           {/* Right: mascot framed cleanly on mobile and desktop */}
           <div className="lg:col-span-5">
-            <figure className="mx-auto flex w-full max-w-[235px] flex-col items-center rounded-2xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 pb-3 pt-3 sm:max-w-[280px] lg:ml-auto lg:mr-0 lg:max-w-[330px] lg:px-5 lg:pb-4 lg:pt-3.5">
-              <figcaption className="flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--anime-muted)] sm:text-[10.5px]">
-                <span>Maskot</span>
-                <span className="text-[var(--anime-rose-ink)]">Aomi</span>
-              </figcaption>
+            <figure className="mx-auto flex w-full max-w-[235px] flex-col items-center rounded-2xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-4 sm:max-w-[280px] lg:ml-auto lg:mr-0 lg:max-w-[330px] lg:p-5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/mascot/aomi-complete.webp"
                 alt="Maskot Aomi berjaket dengan pita pink"
                 width={410}
                 height={615}
-                className="aomi-mascot-mask mt-1.5 h-[205px] w-auto select-none object-contain sm:h-[250px] lg:mt-2 lg:h-[320px]"
+                className="aomi-mascot-mask h-[204px] w-auto select-none object-contain sm:h-[248px] lg:h-[320px]"
               />
             </figure>
           </div>
@@ -494,8 +486,8 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
 
         <div aria-hidden="true" className="mt-8 flex items-center gap-4 sm:mt-10">
           <div className="h-px flex-1 bg-[var(--anime-rule)]" />
-          <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[var(--anime-muted)]">
-            ATAU
+          <span className="text-xs text-[var(--anime-muted)]">
+            atau
           </span>
           <div className="h-px flex-1 bg-[var(--anime-rule)]" />
         </div>

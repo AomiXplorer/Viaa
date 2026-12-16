@@ -106,7 +106,7 @@ export function TemplateCatalog({
           <div className="min-w-0">
             <h2
               id="catalog-heading"
-              className="text-xl font-bold tracking-tight text-[var(--anime-ink)] sm:text-2xl"
+              className="text-xl font-semibold text-[var(--anime-ink)] sm:text-2xl"
             >
               Pakai template yang sudah ada
             </h2>
@@ -127,9 +127,9 @@ export function TemplateCatalog({
                     role="tab"
                     aria-selected={selected}
                     onClick={() => onKindChange(tab.id)}
-                    className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`whitespace-nowrap rounded-[4px] px-3 py-1.5 text-xs font-semibold transition-colors ${
                       selected
-                        ? 'bg-[var(--anime-mint)] text-[var(--anime-mint-dark)]'
+                        ? 'bg-[var(--anime-raised)] text-[var(--anime-ink)] ring-1 ring-[var(--anime-edge)]'
                         : 'text-[var(--anime-muted)] hover:text-[var(--anime-ink)]'
                     }`}
                   >
@@ -189,9 +189,9 @@ export function TemplateCatalog({
         >
           {Array.from({ length: 10 }).map((_, idx) => (
             <div key={idx} className="flex flex-col">
-              <div className="aspect-[9/14] w-full animate-pulse rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-raised)]" />
-              <div className="mt-2.5 h-3.5 w-3/4 animate-pulse rounded bg-[var(--anime-raised)]" />
-              <div className="mt-1.5 h-3 w-1/2 animate-pulse rounded bg-[var(--anime-raised)]" />
+              <div className="aspect-[9/14] w-full rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-raised)]" />
+              <div className="mt-3 h-3.5 w-3/4 rounded bg-[var(--anime-raised)]" />
+              <div className="mt-2 h-3 w-1/2 rounded bg-[var(--anime-raised)]" />
             </div>
           ))}
         </div>
@@ -213,8 +213,7 @@ export function TemplateCatalog({
               return (
                 <Reveal
                   key={tpl.id}
-                  delay={Math.min(index, 8) * 0.035}
-                  y={14}
+                  y={8}
                   className="group flex flex-col"
                 >
                   <article className="flex flex-col">
@@ -226,7 +225,7 @@ export function TemplateCatalog({
                       onFocus={() => setHoveredId(tpl.id)}
                       onBlur={() => setHoveredId((cur) => (cur === tpl.id ? null : cur))}
                       aria-label={`Buka ${tpl.title}, ${tpl.slots} foto, ${formatDuration(tpl.duration_s)}`}
-                      className="relative aspect-[9/14] w-full overflow-hidden rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] text-left transition-colors duration-150 hover:border-[var(--anime-accent-ink)] focus-visible:border-[var(--anime-accent-ink)]"
+                      className="relative aspect-[9/14] w-full overflow-hidden rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] text-left transition-colors duration-150 hover:border-[var(--anime-edge)]"
                     >
                       <TemplateCover
                         src={getTemplateCoverUrl(tpl.id, tpl.preview_v)}
@@ -251,10 +250,10 @@ export function TemplateCatalog({
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/35 to-transparent"
                       />
-                      <span className="pointer-events-none absolute inset-x-2.5 bottom-2 flex items-center justify-between font-mono text-[11px] tabular-nums text-white">
+                      <span className="pointer-events-none absolute inset-x-2.5 bottom-2 flex items-center justify-between font-mono text-xs tabular-nums text-white">
                         <span className="inline-flex items-center gap-1">
                           <ImageIcon
-                            className="h-3 w-3 text-[var(--anime-accent-ink)]"
+                            className="h-3 w-3"
                             aria-hidden="true"
                           />
                           {tpl.slots}
@@ -271,10 +270,10 @@ export function TemplateCatalog({
                       </span>
                     </button>
 
-                    <h3 className="mt-2.5 truncate text-sm font-semibold text-[var(--anime-ink)] transition-colors group-hover:text-[var(--anime-accent-ink)]">
+                    <h3 className="mt-3 truncate text-sm font-semibold text-[var(--anime-ink)]">
                       {tpl.title}
                     </h3>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--anime-muted)]">
+                    <div className="mt-1 flex items-center gap-2 text-xs text-[var(--anime-muted)]">
                       <span>{tpl.app === 'alight-motion' ? 'Alight Motion' : 'CapCut'}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">{tpl.ratio}</span>
@@ -291,7 +290,7 @@ export function TemplateCatalog({
                 type="button"
                 disabled={loadingMore}
                 onClick={() => void loadCatalog(nextCursor, true)}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-5 py-2 text-xs font-semibold text-[var(--anime-ink)] transition-colors hover:border-[var(--anime-accent-ink)] hover:text-[var(--anime-accent-ink)] disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-5 py-2 text-xs font-semibold text-[var(--anime-ink)] transition-colors hover:border-[var(--anime-edge)] disabled:opacity-60"
               >
                 {loadingMore ? (
                   <>

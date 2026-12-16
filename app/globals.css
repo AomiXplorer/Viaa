@@ -171,8 +171,7 @@ h4 {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--anime-mint) 45%,
-    var(--anime-lilac) 55%,
+    var(--anime-mint) 50%,
     transparent 100%
   );
   animation: viaa-sweep 1.15s linear infinite;
