@@ -179,3 +179,238 @@ export async function renderCroppedPhotoBlob(
     bmp.close();
   }
 }
+
+export const MAX_VIDEO_BYTES = 250 * 1024 * 1024; // 250 MB
+
+export function isImageFile(file: { type?: string; name?: string } | null | undefined): boolean {
+  if (!file) return false;
+  const t = (file.type || '').toLowerCase();
+  if (t.startsWith('image/')) return true;
+  return /\.(jpe?g|png|webp|heic|heif|avif|bmp|gif)$/i.test(file.name || '');
+}
+
+export function isVideoFile(file: { type?: string; name?: string } | null | undefined): boolean {
+  if (!file) return false;
+  const t = (file.type || '').toLowerCase();
+  if (t.startsWith('video/')) return true;
+  return /\.(mp4|mov|webm|m4v|3gp|mkv|avi|ts)$/i.test(file.name || '');
+}
+
+export function validateMediaFile(file: File): {
+  valid: boolean;
+  kind?: 'photo' | 'video';
+  error?: string;
+} {
+  if (!file) return { valid: false, error: 'Pilih file foto atau video.' };
+  if (file.size === 0) return { valid: false, error: 'File yang dipilih kosong.' };
+  if (isVideoFile(file)) {
+    if (file.size > MAX_VIDEO_BYTES) {
+      return { valid: false, error: 'Ukuran video melebihi batas 250 MB.' };
+    }
+    return { valid: true, kind: 'video' };
+  }
+  if (isImageFile(file)) {
+    if (file.size > MAX_PHOTO_BYTES) {
+      return { valid: false, error: 'Ukuran foto melebihi batas 25 MB.' };
+    }
+    return { valid: true, kind: 'photo' };
+  }
+  return {
+    valid: false,
+    error: 'Format tidak didukung. Pilih foto (JPG, PNG, WebP, HEIC) atau video (MP4, MOV, WebM).',
+  };
+}
+
+export interface DecodedVideoInfo {
+  width: number;
+  height: number;
+  durationUs: number;
+  blob: Blob;
+  fileName: string;
+  mimeType: string;
+}
+
+async function readBrowserVideoMeta(blob: Blob): Promise<{
+  width: number;
+  height: number;
+  durationUs: number;
+}> {
+  const url = URL.createObjectURL(blob);
+  const v = document.createElement('video');
+  v.muted = true;
+  v.defaultMuted = true;
+  v.playsInline = true;
+  v.preload = 'metadata';
+  v.src = url;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      const fin = (fn: () => void) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        v.onloadedmetadata = null;
+        v.onerror = null;
+        fn();
+      };
+      const timer = setTimeout(() => fin(() => reject(new Error('Timeout membaca metadata video.'))), 6000);
+      v.onloadedmetadata = () => fin(() => resolve());
+      v.onerror = () => fin(() => reject(new Error('Format video ini tidak didukung browser ini.')));
+    });
+    if (!v.videoWidth || !v.videoHeight) {
+      throw new Error('Dimensi video tidak valid.');
+    }
+    const durS = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    return {
+      width: v.videoWidth,
+      height: v.videoHeight,
+      durationUs: Math.round(durS * 1e6),
+    };
+  } finally {
+    try {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    } catch {
+      // ignore cleanup errors
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+}
+
+export async function probeOrConvertVideo(file: File): Promise<DecodedVideoInfo> {
+  const check = validateMediaFile(file);
+  if (!check.valid || check.kind !== 'video') {
+    throw new Error(check.error || 'Pilih file video yang valid.');
+  }
+
+  try {
+    const meta = await readBrowserVideoMeta(file);
+    return {
+      ...meta,
+      blob: file,
+      fileName: file.name || 'video.mp4',
+      mimeType: file.type || 'video/mp4',
+    };
+  } catch {
+    // Fallback to server-side MP4 transcoding via /api/convert-media?kind=video
+  }
+
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch('/api/convert-media?kind=video', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      err.error || 'Format video ini tidak didukung browser ini. Coba pilih video MP4 lain.',
+    );
+  }
+  const convertedBlob = await res.blob();
+  const baseName = (file.name || 'video').replace(/\.[^.]+$/, '');
+  const convertedFile = new File([convertedBlob], `${baseName}.mp4`, { type: 'video/mp4' });
+  const meta = await readBrowserVideoMeta(convertedFile);
+  return {
+    ...meta,
+    blob: convertedFile,
+    fileName: convertedFile.name,
+    mimeType: 'video/mp4',
+  };
+}
+
+export interface TrimWindowMetrics {
+  slotDurSec: number;
+  videoDurSec: number;
+  maxStartSec: number;
+  canSlide: boolean;
+  isShort: boolean;
+  missingSec: number;
+  clampedStartSec: number;
+  shownEndSec: number;
+  winPct: number;
+  leftPct: number;
+  rightPct: number;
+}
+
+export function computeTrimWindowMetrics(params: {
+  videoDurSec: number;
+  slotDurSec: number;
+  trimStartSec: number;
+}): TrimWindowMetrics {
+  const videoDurSec =
+    Number.isFinite(params.videoDurSec) && params.videoDurSec > 0 ? params.videoDurSec : 0;
+  const slotDurSec = Math.max(0.1, Number(params.slotDurSec) || videoDurSec || 3);
+  const isShort = videoDurSec > 0 && videoDurSec < slotDurSec - 0.05;
+  const missingSec = isShort ? Math.max(0.1, slotDurSec - videoDurSec) : 0;
+  const maxStartSec = Math.max(0, videoDurSec - slotDurSec);
+  const canSlide = maxStartSec > 0.02;
+  const clampedStartSec = Math.max(0, Math.min(maxStartSec, Number(params.trimStartSec) || 0));
+  const shownEndSec =
+    videoDurSec > 0 ? Math.min(videoDurSec, clampedStartSec + slotDurSec) : slotDurSec;
+  const winPct = videoDurSec > 0 ? Math.min(100, (slotDurSec / videoDurSec) * 100) : 100;
+  const leftPct =
+    videoDurSec > 0
+      ? Math.max(0, Math.min(100 - winPct, (clampedStartSec / videoDurSec) * 100))
+      : 0;
+  const rightPct = Math.max(0, 100 - leftPct - winPct);
+
+  return {
+    slotDurSec,
+    videoDurSec,
+    maxStartSec,
+    canSlide,
+    isShort,
+    missingSec,
+    clampedStartSec,
+    shownEndSec,
+    winPct,
+    leftPct,
+    rightPct,
+  };
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.round(Math.abs(a));
+  let y = Math.round(Math.abs(b));
+  while (y) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
+export function formatAspectRatioLabel(w: number, h: number): string {
+  if (!w || !h) return '1:1';
+  const g = gcd(w, h);
+  const rw = Math.round(w / g);
+  const rh = Math.round(h / g);
+  if (rw <= 20 && rh <= 20) return `${rw}:${rh}`;
+  return `${(w / h).toFixed(2)}:1`;
+}
+
+export function cropBoxFromUv(
+  uv: [number, number, number, number],
+  srcWidth: number,
+  srcHeight: number,
+  slotWidth: number,
+  slotHeight: number,
+): CropBox {
+  const base = computeCenterCrop(srcWidth, srcHeight, slotWidth, slotHeight);
+  const baseW = Math.max(1e-4, base.uv[2] - base.uv[0]);
+  const baseH = Math.max(1e-4, base.uv[3] - base.uv[1]);
+  const u0 = Math.max(0, Math.min(1, uv[0]));
+  const v0 = Math.max(0, Math.min(1, uv[1]));
+  const u1 = Math.max(u0 + 1e-4, Math.min(1, uv[2]));
+  const v1 = Math.max(v0 + 1e-4, Math.min(1, uv[3]));
+  const zoom = Math.max(1, Math.min(5, baseW / Math.max(1e-4, u1 - u0)));
+  const cw = baseW / zoom;
+  const ch = baseH / zoom;
+  const slackX = 1 - cw;
+  const slackY = 1 - ch;
+  const panX = slackX > 1e-4 ? Math.max(-1, Math.min(1, (u0 / slackX) * 2 - 1)) : 0;
+  const panY = slackY > 1e-4 ? Math.max(-1, Math.min(1, (v0 / slackY) * 2 - 1)) : 0;
+  return { panX, panY, zoom, uv: [u0, v0, u1, v1] };
+}

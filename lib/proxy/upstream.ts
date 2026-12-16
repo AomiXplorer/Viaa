@@ -12,7 +12,7 @@ const ALLOWED_UPSTREAM_ORIGIN =
   process.env.TEMPLATEVIRAL_API_BASE?.replace(/\/+$/, '') || 'https://templateviral.web.id';
 
 export const DEFAULT_RELEASE_HASH =
-  process.env.TEMPLATEVIRAL_RELEASE || '2303f2da52b5233e65f3a972db914ce0cfee0b18';
+  process.env.TEMPLATEVIRAL_RELEASE || '8e30618f7374e7037073f9e45f7f402d77e233fe';
 
 const COOKIE_BRIDGE_NAME = 'tv_unlocked';
 const UPSTREAM_COOKIE_NAME = 'templateviral_unlocked';

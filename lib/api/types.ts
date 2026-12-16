@@ -114,6 +114,8 @@ export interface TemplateSlot {
   height: number;
   type: 'photo' | 'video' | string;
   start_us: number;
+  duration_us?: number;
+  missing?: boolean;
   own?: boolean;
   default?: boolean;
   preview_id?: string;
@@ -174,10 +176,14 @@ export interface CropBox {
 
 export interface SlotMediaState {
   slotKey: string;
+  kind?: 'photo' | 'video';
   fileName: string;
   mimeType: string;
   width: number;
   height: number;
+  durationUs?: number;
+  trimStartSec?: number;
+  volume?: number;
   objectUrl: string;
   blob: Blob;
   origBlob: Blob;

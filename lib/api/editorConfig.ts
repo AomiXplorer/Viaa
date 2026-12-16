@@ -71,25 +71,148 @@ export function swapSlotMediaMap(
   return next;
 }
 
+export interface AmSlotEntry {
+  file: Blob;
+  origFile: Blob;
+  name: string;
+  info: {
+    width: number;
+    height: number;
+    kind: 'photo' | 'video';
+    durationUs?: number;
+  };
+  crop: [number, number, number, number] | null;
+  trimStartSec: number;
+  volume: number;
+}
+
+interface AmSceneNode {
+  frames?: number;
+  fps?: number;
+  root?: AmSceneNode;
+  layers?: Array<{
+    start?: number;
+    stop?: number;
+    kind?: string;
+    content?: {
+      scene?: AmSceneNode;
+      media?: { file?: string };
+    };
+    clips?: Array<Record<string, unknown>>;
+  }>;
+}
+
+/**
+ * Fixed duration (seconds) a template slot requires on the timeline (works for both AM & CapCut),
+ * matching TemplateViral's `slotDurationSec()`.
+ */
+export function computeSlotDurationSec(
+  job: TemplateJobPayload | null | undefined,
+  slot: TemplateSlot | null | undefined,
+): number {
+  if (!slot) return 3;
+
+  if (isAlightMotionJob(job) && (job?.scene as AmSceneNode | undefined)?.root) {
+    const scene = job!.scene as AmSceneNode;
+    const fps = scene.fps || 30;
+    const mergeGap = Math.max(2, Math.round(fps * 0.1));
+    const targetKeys = new Set([slot.am_key, slot.key].filter((x): x is string => Boolean(x)));
+    const ivs: Array<[number, number]> = [];
+
+    const walk = (node: AmSceneNode | undefined, parentOff: number, parentSpan: number) => {
+      for (const layer of node?.layers || []) {
+        const vs = Math.max(0, Number(layer.start) || 0);
+        const ve = Math.min(parentSpan, Number(layer.stop) || 0);
+        if (ve <= vs) continue;
+        const gs = parentOff + vs;
+        const ge = parentOff + ve;
+        const c = layer.content || {};
+        if (layer.kind === 'embed' && c.scene) {
+          walk(c.scene, gs, ve - vs);
+        } else if (layer.kind === 'shape' && c.media?.file && targetKeys.has(c.media.file)) {
+          ivs.push([gs, ge]);
+        }
+        for (const clip of layer.clips || []) {
+          walk({ layers: [clip as NonNullable<AmSceneNode['layers']>[number]] }, gs, ve - vs);
+        }
+      }
+    };
+
+    walk(scene.root, 0, scene.frames || 0);
+    if (ivs.length > 0) {
+      ivs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let totalFrames = 0;
+      let curS = ivs[0][0];
+      let curE = ivs[0][1];
+      for (let i = 1; i < ivs.length; i++) {
+        if (ivs[i][0] <= curE + mergeGap) {
+          curE = Math.max(curE, ivs[i][1]);
+        } else {
+          totalFrames += curE - curS;
+          curS = ivs[i][0];
+          curE = ivs[i][1];
+        }
+      }
+      totalFrames += curE - curS;
+      if (totalFrames > 0) return totalFrames / fps;
+    }
+  } else if (
+    (job?.draft as { tracks?: Array<{ segments?: Array<Record<string, unknown>> }> } | undefined)
+      ?.tracks &&
+    slot.materials?.length
+  ) {
+    const ids = new Set(slot.materials);
+    let maxUs = 0;
+    const tracks = (
+      job!.draft as {
+        tracks?: Array<{
+          segments?: Array<{
+            material_id?: string;
+            source_timerange?: { duration?: number };
+            target_timerange?: { duration?: number };
+          }>;
+        }>;
+      }
+    ).tracks;
+    for (const tr of tracks || []) {
+      for (const seg of tr.segments || []) {
+        if (!seg.material_id || !ids.has(seg.material_id)) continue;
+        const d = seg.source_timerange?.duration || seg.target_timerange?.duration || 0;
+        if (d > maxUs) maxUs = d;
+      }
+    }
+    if (maxUs > 0) return maxUs / 1e6;
+  }
+
+  return slot.duration_us && slot.duration_us > 0 ? slot.duration_us / 1e6 : 3;
+}
+
 /**
  * Builds `slotFiles` Map in the exact structure consumed by TemplateViral's `openAmSession` and `exportAmMp4`.
- * Maps both `slot.key` and `slot.am_key` to `{ file, origFile, name, crop }`.
+ * Supports both pre-cropped photo slots and cropped/trimmed/volume-adjusted video slots.
  */
 export function buildAmSlotMap(
   job: TemplateJobPayload,
   files: Map<string, SlotMediaState>,
-): Map<string, { file: Blob; origFile: Blob; name: string; crop: null }> {
-  const out = new Map<string, { file: Blob; origFile: Blob; name: string; crop: null }>();
+): Map<string, AmSlotEntry> {
+  const out = new Map<string, AmSlotEntry>();
   for (const s of job.slots || []) {
     const f = files.get(s.key);
     if (!f) continue;
-    // Because `f.blob` is already cropped to slot aspect ratio when cropped/zoomed,
-    // pass `crop: null` so AM WebGL texture sampler uses full cropped image cleanly.
-    const entry = {
+    const isVideo = f.kind === 'video' || f.mimeType.startsWith('video/');
+    const entry: AmSlotEntry = {
       file: f.blob,
       origFile: f.origBlob,
       name: f.fileName,
-      crop: null,
+      info: {
+        width: f.width,
+        height: f.height,
+        kind: isVideo ? 'video' : 'photo',
+        ...(isVideo && f.durationUs ? { durationUs: f.durationUs } : {}),
+      },
+      crop: isVideo ? f.crop.uv : null,
+      trimStartSec: isVideo ? Math.max(0, Number(f.trimStartSec) || 0) : 0,
+      volume: isVideo ? Math.max(0, Math.min(1, Number(f.volume) || 0)) : 0,
     };
     out.set(s.key, entry);
     if (s.am_key) out.set(s.am_key, entry);
@@ -98,7 +221,7 @@ export function buildAmSlotMap(
 }
 
 /**
- * Applies `fitSlot` center-crop or custom UV crop + text overrides onto a cloned CapCut `draft` JSON,
+ * Applies `fitSlot` center-crop or custom UV crop, video trim/volume, and text overrides onto a cloned CapCut `draft` JSON,
  * matching TemplateViral's `draftWithSlots()` protocol.
  */
 export function buildCapCutDraftWithSlots(
@@ -112,6 +235,14 @@ export function buildCapCutDraftWithSlots(
       videos?: Array<Record<string, unknown>>;
       texts?: Array<{ id: string; content: string }>;
     };
+    tracks?: Array<{
+      segments?: Array<{
+        material_id?: string;
+        volume?: number;
+        source_timerange?: { start: number; duration: number };
+        target_timerange?: { start: number; duration: number };
+      }>;
+    }>;
   };
 
   if (textOverrides.size && draft.materials?.texts) {
@@ -136,29 +267,67 @@ export function buildCapCutDraftWithSlots(
 
   for (const s of job.slots || []) {
     const f = files.get(s.key);
+    const isVideo = Boolean(f && (f.kind === 'video' || f.mimeType.startsWith('video/')));
+
     for (const matId of s.materials || []) {
       const m = mats.get(matId);
       if (!m) continue;
 
       if (f) {
-        // Since f.blob is pre-rendered with the user's crop/zoom/pan to target slot ratio,
-        // full [0, 0, 1, 1] fits cleanly; also include normalized crop structure expected by CapCut LV SDK.
+        const [u0, v0, u1, v1] = isVideo ? f.crop.uv : [0, 0, 1, 1];
         m.crop = {
-          upper_left_x: 0,
-          upper_left_y: 0,
-          upper_right_x: 1,
-          upper_right_y: 0,
-          lower_left_x: 0,
-          lower_left_y: 1,
-          lower_right_x: 1,
-          lower_right_y: 1,
+          upper_left_x: u0,
+          upper_left_y: v0,
+          upper_right_x: u1,
+          upper_right_y: v0,
+          lower_left_x: u0,
+          lower_left_y: v1,
+          lower_right_x: u1,
+          lower_right_y: v1,
         };
         m.width = f.width;
         m.height = f.height;
+        m.type = isVideo ? 'video' : 'photo';
+        if (isVideo && f.durationUs) {
+          m.duration = f.durationUs;
+        }
         blobs.set(matId, f.blob);
       } else if (!s.own && placeholders.has(s.key)) {
         const ph = placeholders.get(s.key)!;
         blobs.set(matId, ph);
+      }
+    }
+
+    if (f && isVideo && s.materials?.length) {
+      const ids = new Set(s.materials);
+      const trimStartUs = Math.max(0, Math.round((f.trimStartSec || 0) * 1e6));
+      const vidDurUs = f.durationUs || 0;
+      const vidVol = Math.max(0, Math.min(1, Number(f.volume) || 0));
+
+      for (const tr of draft.tracks || []) {
+        for (const seg of tr.segments || []) {
+          if (!seg.material_id || !ids.has(seg.material_id)) continue;
+          seg.volume = vidVol;
+          const srcDur = seg.source_timerange?.duration || seg.target_timerange?.duration || 0;
+          if (!srcDur) continue;
+          if (vidDurUs > 0) {
+            const availUs = Math.max(0, vidDurUs - trimStartUs);
+            if (availUs < srcDur) {
+              const keptSrc = Math.max(33_333, availUs);
+              seg.source_timerange = { start: trimStartUs, duration: keptSrc };
+              if (seg.target_timerange && seg.target_timerange.duration > 0) {
+                seg.target_timerange.duration = Math.max(
+                  33_333,
+                  Math.round(seg.target_timerange.duration * (keptSrc / srcDur)),
+                );
+              }
+            } else {
+              seg.source_timerange = { start: trimStartUs, duration: srcDur };
+            }
+          } else if (trimStartUs > 0) {
+            seg.source_timerange = { start: trimStartUs, duration: srcDur };
+          }
+        }
       }
     }
   }

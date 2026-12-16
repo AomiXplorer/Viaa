@@ -39,10 +39,14 @@ import { localizeUpstreamError, parseTemplateLink } from '@/lib/api/linkParser';
 import {
   computeCenterCrop,
   decodeOrConvertPhoto,
+  probeOrConvertVideo,
   renderCroppedPhotoBlob,
+  validateMediaFile,
 } from '@/lib/api/photoUpload';
 import {
   buildAmSlotMap,
+  buildCapCutDraftWithSlots,
+  computeSlotDurationSec,
   isAlightMotionJob,
   loadEditorSnapshot,
   pruneStaleEditorSnapshots,
@@ -79,6 +83,7 @@ import type {
   TemplateSlot,
 } from '@/lib/api/types';
 import { PhotoCropModal } from './PhotoCropModal';
+import { VideoEditModal } from './VideoEditModal';
 
 interface TemplateEditorStudioProps {
   templateId: string;
@@ -110,17 +115,27 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   const [textOverrides, setTextOverrides] = useState<Map<string, string>>(new Map());
   const [uploadingSlotKey, setUploadingSlotKey] = useState<string | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorNotice, setEditorNotice] = useState<string | null>(null);
 
-  // Crop modal state
+  // Crop / Video edit modal state
   const [cropTarget, setCropTarget] = useState<{
     slot: TemplateSlot;
     index: number;
     entry: SlotMediaState;
   } | null>(null);
+  const [videoEditTarget, setVideoEditTarget] = useState<{
+    slot: TemplateSlot;
+    index: number;
+    entry: SlotMediaState;
+    slotDurationSec: number;
+  } | null>(null);
 
   // Live preview playback state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const amSessionRef = useRef<AmLiveSession | null>(null);
+  const capcutEngineRef = useRef<unknown>(null);
+  const fetchersRef = useRef<ReturnType<typeof createTemplateAssetFetchers> | null>(null);
+  const capcutSyncChainRef = useRef<Promise<void>>(Promise.resolve());
   const [previewReady, setPreviewReady] = useState(false);
   const [previewFallbackVideo, setPreviewFallbackVideo] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -144,6 +159,14 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   const lastPersistAtRef = useRef(0);
 
   const batchFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Pause background live preview while an editor modal is open
+  useEffect(() => {
+    if ((cropTarget || videoEditTarget) && amSessionRef.current?.isPlaying()) {
+      amSessionRef.current.pause();
+      setPlaying(false);
+    }
+  }, [cropTarget, videoEditTarget]);
 
   // Close export modal with Escape
   useEffect(() => {
@@ -339,6 +362,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       const canvas = canvasRef.current;
       const isAm = isAlightMotionJob(job);
       const fetchers = createTemplateAssetFetchers(templateId, job);
+      fetchersRef.current = fetchers;
       const w = job.meta?.width || meta?.width || 1080;
       const h = job.meta?.height || meta?.height || 1920;
       const scale = Math.min(1, 720 / Math.max(w, h));
@@ -379,8 +403,16 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
         } else {
           const ccEngine = await loadReferenceCapCutEngine();
           const engine = await ccEngine.loadEngine({ canvas });
-          const session = await ccEngine.openDraft(engine, job.draft || {}, {
-            fetchMedia: fetchers.fetchCapCutMedia,
+          capcutEngineRef.current = engine;
+          const { draft, blobs } = buildCapCutDraftWithSlots(
+            job,
+            slotFiles,
+            defaultBlobs,
+            textOverrides,
+          );
+          const session = await ccEngine.openDraft(engine, draft, {
+            fetchMedia: (mid: string) =>
+              blobs.has(mid) ? Promise.resolve(blobs.get(mid)!) : fetchers.fetchCapCutMedia(mid),
             fetchEffects: () => fetchers.fetchEffects(),
             fetchEffectFile: (i: number, rel: string) => fetchers.fetchEffectFile(i, rel),
             previewWidth: pw,
@@ -414,6 +446,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
 
     return () => {
       disposed = true;
+      capcutEngineRef.current = null;
       if (amSessionRef.current) {
         void amSessionRef.current.dispose();
         amSessionRef.current = null;
@@ -443,57 +476,170 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
   }, [job, slotFiles, textOverrides, templateId]);
 
   const syncLivePreviewSlots = useCallback(
-    async (nextFiles: Map<string, SlotMediaState>) => {
-      if (!job || !amSessionRef.current?.updateSlots || !isAlightMotionJob(job)) return;
-      try {
-        await amSessionRef.current.updateSlots(buildAmSlotMap(job, nextFiles));
-      } catch {
-        // non-fatal preview sync warning
+    async (nextFiles: Map<string, SlotMediaState>, nextTexts: Map<string, string> = textOverrides) => {
+      if (!job) return;
+      if (isAlightMotionJob(job)) {
+        if (!amSessionRef.current?.updateSlots) return;
+        try {
+          await amSessionRef.current.updateSlots(buildAmSlotMap(job, nextFiles));
+        } catch {
+          // non-fatal preview sync warning
+        }
+        return;
       }
+
+      // CapCut: serialize reload onto capcutSyncChainRef so updated photos, trimmed videos, & crops render cleanly
+      const engine = capcutEngineRef.current;
+      const fetchers = fetchersRef.current;
+      if (!engine || !fetchers) return;
+
+      capcutSyncChainRef.current = capcutSyncChainRef.current.then(async () => {
+        try {
+          const prevSession = amSessionRef.current;
+          if (prevSession) {
+            amSessionRef.current = null;
+            await prevSession.dispose();
+          }
+          const ccEngine = await loadReferenceCapCutEngine();
+          const { draft, blobs } = buildCapCutDraftWithSlots(job, nextFiles, defaultBlobs, nextTexts);
+          const w = job.meta?.width || meta?.width || 1080;
+          const h = job.meta?.height || meta?.height || 1920;
+          const scale = Math.min(1, 720 / Math.max(w, h));
+          const pw = Math.max(2, Math.round(w * scale) & ~1);
+          const ph = Math.max(2, Math.round(h * scale) & ~1);
+          const session = await ccEngine.openDraft(engine, draft, {
+            fetchMedia: (mid: string) =>
+              blobs.has(mid) ? Promise.resolve(blobs.get(mid)!) : fetchers.fetchCapCutMedia(mid),
+            fetchEffects: () => fetchers.fetchEffects(),
+            fetchEffectFile: (i: number, rel: string) => fetchers.fetchEffectFile(i, rel),
+            previewWidth: pw,
+            previewHeight: ph,
+          });
+          amSessionRef.current = {
+            durationUs: session.durationUs,
+            play: () => session.preview.play(),
+            pause: () => session.preview.pause(),
+            seek: (us: number) => session.preview.seekTime(us),
+            isPlaying: () => session.preview.state === 1,
+            setSize: () => {},
+            dispose: () => session.destroy(),
+          };
+          setDurationUs(session.durationUs);
+          await session.preview.seekTime(0).catch(() => {});
+          setPreviewReady(true);
+        } catch {
+          // non-fatal CapCut preview resync warning
+        }
+      });
+      await capcutSyncChainRef.current;
     },
-    [job],
+    [job, defaultBlobs, textOverrides, meta],
   );
 
-  const assignPhotoToSlot = async (slot: TemplateSlot, file: File) => {
+  const prepareMediaEntry = async (
+    slot: TemplateSlot,
+    slotIndex: number,
+    file: File,
+  ): Promise<{
+    entry: SlotMediaState;
+    slotDurSec: number;
+    shouldOpenVideoEditor: boolean;
+    shortWarning: string | null;
+  }> => {
+    const validation = validateMediaFile(file);
+    if (!validation.valid || !validation.kind) {
+      throw new Error(validation.error || 'Format media tidak didukung.');
+    }
+    const slotW = slot.width || 1080;
+    const slotH = slot.height || 1920;
+    const slotDurSec = computeSlotDurationSec(job, slot);
+
+    if (validation.kind === 'video') {
+      const probed = await probeOrConvertVideo(file);
+      const initialCrop = computeCenterCrop(probed.width, probed.height, slotW, slotH);
+      const objectUrl = URL.createObjectURL(probed.blob);
+      const entry: SlotMediaState = {
+        slotKey: slot.key,
+        kind: 'video',
+        fileName: file.name,
+        mimeType: probed.mimeType || file.type || 'video/mp4',
+        width: probed.width,
+        height: probed.height,
+        durationUs: probed.durationUs,
+        trimStartSec: 0,
+        volume: 0,
+        objectUrl,
+        blob: probed.blob,
+        origBlob: probed.blob,
+        crop: initialCrop,
+        isCustom: true,
+      };
+      const vidS = probed.durationUs > 0 ? probed.durationUs / 1e6 : 0;
+      const isShort = vidS > 0 && vidS < slotDurSec - 0.05;
+      const isLong = vidS > 0 && vidS > slotDurSec + 0.35;
+      const shortWarning = isShort
+        ? `Video Slot ${slotIndex + 1} (${vidS.toFixed(1)} dtk) lebih pendek dari durasi slot (${slotDurSec.toFixed(1)} dtk) — sisa ${(slotDurSec - vidS).toFixed(1)} dtk akan tampil kosong.`
+        : null;
+      return {
+        entry,
+        slotDurSec,
+        shouldOpenVideoEditor: isShort || isLong,
+        shortWarning,
+      };
+    }
+
+    const decoded = await decodeOrConvertPhoto(file);
+    const initialCrop = computeCenterCrop(decoded.width, decoded.height, slotW, slotH);
+    const rendered = await renderCroppedPhotoBlob(decoded.blob, initialCrop, slotW, slotH);
+    const objectUrl = URL.createObjectURL(rendered.blob);
+    const entry: SlotMediaState = {
+      slotKey: slot.key,
+      kind: 'photo',
+      fileName: file.name,
+      mimeType: rendered.blob.type,
+      width: rendered.width,
+      height: rendered.height,
+      objectUrl,
+      blob: rendered.blob,
+      origBlob: decoded.blob,
+      crop: initialCrop,
+      isCustom: true,
+    };
+    return {
+      entry,
+      slotDurSec,
+      shouldOpenVideoEditor: false,
+      shortWarning: null,
+    };
+  };
+
+  const assignMediaToSlot = async (slot: TemplateSlot, slotIndex: number, file: File) => {
     setUploadingSlotKey(slot.key);
     setEditorError(null);
+    setEditorNotice(null);
     try {
-      const decoded = await decodeOrConvertPhoto(file);
-      const initialCrop = computeCenterCrop(
-        decoded.width,
-        decoded.height,
-        slot.width || 1080,
-        slot.height || 1920,
-      );
-      const rendered = await renderCroppedPhotoBlob(
-        decoded.blob,
-        initialCrop,
-        slot.width || 1080,
-        slot.height || 1920,
-      );
-      const objectUrl = URL.createObjectURL(rendered.blob);
-
+      const prepared = await prepareMediaEntry(slot, slotIndex, file);
       setSlotFiles((prev) => {
         const next = new Map(prev);
         const old = next.get(slot.key);
         if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);
-        next.set(slot.key, {
-          slotKey: slot.key,
-          fileName: file.name,
-          mimeType: rendered.blob.type,
-          width: rendered.width,
-          height: rendered.height,
-          objectUrl,
-          blob: rendered.blob,
-          origBlob: decoded.blob,
-          crop: initialCrop,
-          isCustom: true,
-        });
+        next.set(slot.key, prepared.entry);
         void syncLivePreviewSlots(next);
         return next;
       });
+      if (prepared.shortWarning) {
+        setEditorNotice(prepared.shortWarning);
+      }
+      if (prepared.shouldOpenVideoEditor) {
+        setVideoEditTarget({
+          slot,
+          index: slotIndex,
+          entry: prepared.entry,
+          slotDurationSec: prepared.slotDurSec,
+        });
+      }
     } catch (err) {
-      setEditorError(err instanceof Error ? err.message : 'Gagal memuat foto.');
+      setEditorError(err instanceof Error ? err.message : 'Gagal memuat foto atau video.');
     } finally {
       setUploadingSlotKey(null);
     }
@@ -501,20 +647,72 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
 
   const handleSlotFileInput = async (
     targetSlot: TemplateSlot,
+    slotIndex: number,
     e: React.ChangeEvent<HTMLInputElement>,
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    await assignPhotoToSlot(targetSlot, file);
+    await assignMediaToSlot(targetSlot, slotIndex, file);
   };
 
   const handleBatchFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length || !job?.slots?.length) return;
-    for (let i = 0; i < Math.min(files.length, job.slots.length); i++) {
-      await assignPhotoToSlot(job.slots[i], files[i]);
+    setEditorError(null);
+    setEditorNotice(null);
+
+    const updates = new Map<string, SlotMediaState>();
+    let shortCount = 0;
+    let firstVideoEdit: {
+      slot: TemplateSlot;
+      index: number;
+      entry: SlotMediaState;
+      slotDurationSec: number;
+    } | null = null;
+    const count = Math.min(files.length, job.slots.length);
+
+    for (let i = 0; i < count; i++) {
+      const slot = job.slots[i];
+      setUploadingSlotKey(slot.key);
+      try {
+        const prepared = await prepareMediaEntry(slot, i, files[i]);
+        updates.set(slot.key, prepared.entry);
+        if (prepared.shortWarning) shortCount += 1;
+        if (!firstVideoEdit && count === 1 && prepared.shouldOpenVideoEditor) {
+          firstVideoEdit = {
+            slot,
+            index: i,
+            entry: prepared.entry,
+            slotDurationSec: prepared.slotDurSec,
+          };
+        }
+      } catch (err) {
+        setEditorError(err instanceof Error ? err.message : `Gagal memuat media untuk Slot ${i + 1}.`);
+      }
+    }
+    setUploadingSlotKey(null);
+
+    if (updates.size > 0) {
+      setSlotFiles((prev) => {
+        const next = new Map(prev);
+        for (const [k, entry] of updates.entries()) {
+          const old = next.get(k);
+          if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);
+          next.set(k, entry);
+        }
+        void syncLivePreviewSlots(next);
+        return next;
+      });
+      if (shortCount > 0) {
+        setEditorNotice(
+          `${shortCount} video lebih pendek dari durasi slot — ketuk Edit pada slot video untuk menyesuaikan.`,
+        );
+      }
+      if (firstVideoEdit) {
+        setVideoEditTarget(firstVideoEdit);
+      }
     }
   };
 
@@ -522,7 +720,9 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
     setSlotFiles((prev) => {
       const next = new Map(prev);
       const old = next.get(slotKey);
-      if (old?.objectUrl) URL.revokeObjectURL(old.objectUrl);
+      if (old?.objectUrl && old.objectUrl !== defaultThumbs.get(slotKey)) {
+        URL.revokeObjectURL(old.objectUrl);
+      }
       next.delete(slotKey);
       void syncLivePreviewSlots(next);
       return next;
@@ -542,10 +742,15 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
     });
   };
 
-  const handleOpenCrop = async (slot: TemplateSlot, index: number) => {
+  const handleOpenMediaEdit = async (slot: TemplateSlot, index: number) => {
     setEditorError(null);
+    const slotDurSec = computeSlotDurationSec(job, slot);
     const existing = slotFiles.get(slot.key);
     if (existing) {
+      if (existing.kind === 'video' || existing.mimeType.startsWith('video/')) {
+        setVideoEditTarget({ slot, index, entry: existing, slotDurationSec: slotDurSec });
+        return;
+      }
       const bmp = await createImageBitmap(existing.origBlob);
       const entry = { ...existing, width: bmp.width, height: bmp.height };
       bmp.close();
@@ -555,9 +760,49 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
 
     const defBlob = defaultBlobs.get(slot.key);
     if (!defBlob) {
-      setEditorError(`Upload foto ke Slot ${index + 1} terlebih dahulu.`);
+      setEditorError(`Upload foto atau video ke Slot ${index + 1} terlebih dahulu.`);
       return;
     }
+
+    if (defBlob.type.startsWith('video/')) {
+      try {
+        const probed = await probeOrConvertVideo(
+          new File([defBlob], `slot-${index + 1}.mp4`, { type: defBlob.type }),
+        );
+        const crop = computeCenterCrop(
+          probed.width,
+          probed.height,
+          slot.width || 1080,
+          slot.height || 1920,
+        );
+        const url = defaultThumbs.get(slot.key) || URL.createObjectURL(probed.blob);
+        setVideoEditTarget({
+          slot,
+          index,
+          slotDurationSec: slotDurSec,
+          entry: {
+            slotKey: slot.key,
+            kind: 'video',
+            fileName: `slot-${index + 1}.mp4`,
+            mimeType: probed.mimeType || 'video/mp4',
+            width: probed.width,
+            height: probed.height,
+            durationUs: probed.durationUs,
+            trimStartSec: 0,
+            volume: 0,
+            objectUrl: url,
+            blob: probed.blob,
+            origBlob: probed.blob,
+            crop,
+            isCustom: false,
+          },
+        });
+      } catch (err) {
+        setEditorError(err instanceof Error ? err.message : 'Gagal membuka editor video.');
+      }
+      return;
+    }
+
     const bmp = await createImageBitmap(defBlob);
     const w = bmp.width;
     const h = bmp.height;
@@ -568,6 +813,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       index,
       entry: {
         slotKey: slot.key,
+        kind: 'photo',
         fileName: `slot-${index + 1}.jpg`,
         mimeType: defBlob.type || 'image/jpeg',
         width: w,
@@ -598,6 +844,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       }
       next.set(slot.key, {
         ...entry,
+        kind: 'photo',
         blob: res.croppedBlob,
         width: res.width,
         height: res.height,
@@ -609,6 +856,39 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
       return next;
     });
     setCropTarget(null);
+  };
+
+  const handleApplyVideoEdit = (res: {
+    crop: CropBox;
+    trimStartSec: number;
+    volume: number;
+  }) => {
+    if (!videoEditTarget) return;
+    const { slot, index, entry, slotDurationSec: slotDurSec } = videoEditTarget;
+    const objectUrl = entry.objectUrl || URL.createObjectURL(entry.blob);
+    setSlotFiles((prev) => {
+      const next = new Map(prev);
+      next.set(slot.key, {
+        ...entry,
+        kind: 'video',
+        crop: res.crop,
+        trimStartSec: res.trimStartSec,
+        volume: res.volume,
+        objectUrl,
+        isCustom: true,
+      });
+      void syncLivePreviewSlots(next);
+      return next;
+    });
+    const vidS = entry.durationUs ? entry.durationUs / 1e6 : 0;
+    if (vidS > 0 && vidS < slotDurSec - 0.05) {
+      setEditorNotice(
+        `Video Slot ${index + 1} (${vidS.toFixed(1)} dtk) lebih pendek dari durasi slot (${slotDurSec.toFixed(1)} dtk) — sisa ${(slotDurSec - vidS).toFixed(1)} dtk akan tampil kosong.`,
+      );
+    } else {
+      setEditorNotice(null);
+    }
+    setVideoEditTarget(null);
   };
 
   const exportConfig = useMemo(() => {
@@ -978,7 +1258,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
               <span aria-hidden="true">·</span>
               <span>{meta.ratio}</span>
               <span aria-hidden="true">·</span>
-              <span>{slots.length} foto</span>
+              <span>{slots.length} slot</span>
             </div>
           </div>
         </div>
@@ -1020,6 +1300,25 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
               setRecoveredNotice(null);
               clearRenderJobState();
             }}
+            className="font-semibold text-[var(--anime-accent-ink)] underline cursor-pointer shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {editorNotice && (
+        <div
+          role="status"
+          className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-paper)] px-4 py-3 text-xs text-[var(--anime-ink)]"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle className="h-4 w-4 text-[var(--anime-accent-ink)] shrink-0" aria-hidden="true" />
+            <span>{editorNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditorNotice(null)}
             className="font-semibold text-[var(--anime-accent-ink)] underline cursor-pointer shrink-0"
           >
             Tutup
@@ -1077,7 +1376,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                   />
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 p-4 text-center">
                     <p className="text-xs font-medium text-white">
-                      Ganti &amp; atur foto di sebelah kanan lalu klik Export MP4
+                      Ganti &amp; atur foto atau video di sebelah kanan lalu klik Export MP4
                     </p>
                   </div>
                 </div>
@@ -1259,13 +1558,13 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             </div>
           )}
 
-          {/* Photo Slots Manager */}
+          {/* Media Slots Manager */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--anime-rule)]">
               <div>
-                <h2 className="text-sm font-semibold text-[var(--anime-ink)]">Slot Foto</h2>
+                <h2 className="text-sm font-semibold text-[var(--anime-ink)]">Slot Media</h2>
                 <p className="text-xs text-[var(--anime-muted)] tabular-nums">
-                  {customCount} dari {slots.length} foto diganti
+                  {customCount} dari {slots.length} slot diganti
                 </p>
               </div>
               <button
@@ -1281,7 +1580,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             <input
               ref={batchFileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               multiple
               onChange={handleBatchFileChange}
               className="hidden"
@@ -1290,7 +1589,14 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {slots.map((slot, index) => {
                 const entry = slotFiles.get(slot.key);
+                const isVideoEntry = Boolean(
+                  entry && (entry.kind === 'video' || entry.mimeType.startsWith('video/')),
+                );
                 const thumbUrl = entry?.objectUrl || defaultThumbs.get(slot.key);
+                const slotDurSec = computeSlotDurationSec(job, slot);
+                const vidDurSec = entry?.durationUs ? entry.durationUs / 1e6 : 0;
+                const isShortVideo =
+                  isVideoEntry && vidDurSec > 0 && vidDurSec < slotDurSec - 0.05;
                 const isBusy = uploadingSlotKey === slot.key;
                 const fileInputId = `slot-upload-input-${index + 1}`;
 
@@ -1300,26 +1606,51 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                     data-testid={`slot-card-${index + 1}`}
                     className="rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-3 flex flex-col gap-3"
                   >
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-[var(--anime-ink)] font-mono tabular-nums">
                         Slot {index + 1}
                       </span>
                       <span className="text-[11px] font-mono text-[var(--anime-muted)] tabular-nums">
-                        {slot.width}×{slot.height}
+                        {slot.width}×{slot.height} · {slotDurSec.toFixed(1)}s
                       </span>
                     </div>
 
                     <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)]">
                       {thumbUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={thumbUrl}
-                          alt={`Foto slot ${index + 1}`}
-                          className="h-full w-full object-cover"
-                        />
+                        isVideoEntry ? (
+                          <video
+                            src={`${thumbUrl}#t=${(entry?.trimStartSec || 0).toFixed(2)}`}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={thumbUrl}
+                            alt={`Media slot ${index + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                        )
                       ) : (
                         <div className="flex h-full items-center justify-center text-xs text-[var(--anime-muted)]">
                           Default
+                        </div>
+                      )}
+                      {isVideoEntry && (
+                        <div
+                          className={`pointer-events-none absolute left-1.5 bottom-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                            isShortVideo
+                              ? 'bg-[var(--anime-error-wash)] text-[var(--anime-error)] border border-[var(--anime-error)]/40'
+                              : 'bg-black/75 text-white'
+                          }`}
+                        >
+                          <Film className="h-3 w-3" aria-hidden="true" />
+                          <span>
+                            {vidDurSec > 0 ? `${vidDurSec.toFixed(1)}s` : 'Video'}
+                            {isShortVideo ? '!' : ''}
+                          </span>
                         </div>
                       )}
                       {isBusy && (
@@ -1333,14 +1664,14 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                       <input
                         id={fileInputId}
                         type="file"
-                        accept="image/*"
-                        aria-label={`Upload foto slot ${index + 1}`}
-                        onChange={(e) => void handleSlotFileInput(slot, e)}
+                        accept="image/*,video/*"
+                        aria-label={`Upload media slot ${index + 1}`}
+                        onChange={(e) => void handleSlotFileInput(slot, index, e)}
                         className="sr-only"
                       />
                       <label
                         htmlFor={fileInputId}
-                        aria-label={`${entry ? 'Ganti' : 'Upload'} foto slot ${index + 1}`}
+                        aria-label={`${entry ? 'Ganti' : 'Upload'} media slot ${index + 1}`}
                         className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--anime-mint)] px-2.5 py-1.5 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] cursor-pointer"
                       >
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1349,19 +1680,23 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
 
                       <button
                         type="button"
-                        onClick={() => void handleOpenCrop(slot, index)}
-                        aria-label={`Crop slot ${index + 1}`}
+                        onClick={() => void handleOpenMediaEdit(slot, index)}
+                        aria-label={isVideoEntry ? `Edit video slot ${index + 1}` : `Crop slot ${index + 1}`}
                         className="min-h-[38px] inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-night)] px-2.5 py-1.5 text-xs font-semibold text-[var(--anime-ink)] hover:bg-[var(--anime-raised)] cursor-pointer"
                       >
-                        <Crop className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Crop</span>
+                        {isVideoEntry ? (
+                          <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Crop className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>{isVideoEntry ? 'Edit' : 'Crop'}</span>
                       </button>
 
                       {entry && (
                         <button
                           type="button"
                           onClick={() => handleRemoveSlotPhoto(slot.key)}
-                          aria-label={`Hapus foto slot ${index + 1}`}
+                          aria-label={`Hapus media slot ${index + 1}`}
                           className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] text-[var(--anime-muted)] hover:text-[var(--anime-error)] cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1538,6 +1873,27 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
           initialCrop={cropTarget.entry.crop}
           onCancel={() => setCropTarget(null)}
           onApply={handleApplyCrop}
+        />
+      )}
+
+      {/* Video Crop / Slip-Trim / Volume Modal */}
+      {videoEditTarget && (
+        <VideoEditModal
+          key={videoEditTarget.slot.key}
+          open={true}
+          slotIndex={videoEditTarget.index}
+          slotWidth={videoEditTarget.slot.width || 1080}
+          slotHeight={videoEditTarget.slot.height || 1920}
+          slotDurationSec={videoEditTarget.slotDurationSec}
+          sourceBlob={videoEditTarget.entry.origBlob}
+          sourceWidth={videoEditTarget.entry.width}
+          sourceHeight={videoEditTarget.entry.height}
+          sourceDurationUs={videoEditTarget.entry.durationUs || 0}
+          initialCrop={videoEditTarget.entry.crop}
+          initialTrimStartSec={videoEditTarget.entry.trimStartSec ?? 0}
+          initialVolume={videoEditTarget.entry.volume ?? 0}
+          onCancel={() => setVideoEditTarget(null)}
+          onApply={handleApplyVideoEdit}
         />
       )}
     </div>

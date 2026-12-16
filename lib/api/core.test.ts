@@ -8,10 +8,23 @@ import {
   validateAndDetectUrl,
 } from './videoResolver';
 import { localizeUpstreamError, parseTemplateLink } from './linkParser';
-import { computeCenterCrop, computeCropFromPanZoom } from './photoUpload';
-import { reorderSlotOrder } from './editorConfig';
+import {
+  computeCenterCrop,
+  computeCropFromPanZoom,
+  computeTrimWindowMetrics,
+  formatAspectRatioLabel,
+  isVideoFile,
+  validateMediaFile,
+} from './photoUpload';
+import {
+  buildAmSlotMap,
+  buildCapCutDraftWithSlots,
+  computeSlotDurationSec,
+  reorderSlotOrder,
+} from './editorConfig';
 import { computeExportConfig, getAvailableResolutions } from './renderClient';
 import { sanitizeDownloadFilename, formatBytes } from './downloadClient';
+import type { SlotMediaState, TemplateJobPayload, TemplateSlot } from './types';
 
 test('validateAndDetectUrl accepts TikTok, CapCut, Alight Motion, and YouTube links', () => {
   const tt = validateAndDetectUrl('https://vt.tiktok.com/ZSGPR3TK9/');
@@ -189,4 +202,179 @@ test('import terminal status helpers only complete on terminal statuses', () => 
   assert.equal(isImportTerminalFailure({ status: 'failed' }), true);
   assert.equal(isImportTerminalFailure({ status: 'error' }), true);
   assert.equal(isImportTerminalFailure({ status: 'queued' }), false);
+});
+
+test('validateMediaFile and isVideoFile distinguish photo and video uploads', () => {
+  assert.equal(isVideoFile({ type: 'video/mp4', name: 'clip.mp4' }), true);
+  assert.equal(isVideoFile({ type: '', name: 'clip.MOV' }), true);
+  assert.equal(isVideoFile({ type: 'image/jpeg', name: 'photo.jpg' }), false);
+
+  const mp4 = new File([new Uint8Array(64)], 'demo.mp4', { type: 'video/mp4' });
+  const jpg = new File([new Uint8Array(64)], 'photo.jpg', { type: 'image/jpeg' });
+  const txt = new File([new Uint8Array(12)], 'notes.txt', { type: 'text/plain' });
+
+  assert.deepEqual(validateMediaFile(mp4), { valid: true, kind: 'video' });
+  assert.deepEqual(validateMediaFile(jpg), { valid: true, kind: 'photo' });
+  assert.equal(validateMediaFile(txt).valid, false);
+});
+
+test('computeTrimWindowMetrics and formatAspectRatioLabel calculate exact slip-trim bounds', () => {
+  const slide = computeTrimWindowMetrics({
+    videoDurSec: 12,
+    slotDurSec: 6,
+    trimStartSec: 4,
+  });
+  assert.equal(slide.canSlide, true);
+  assert.equal(slide.isShort, false);
+  assert.equal(slide.maxStartSec, 6);
+  assert.equal(slide.winPct, 50);
+  assert.equal(Math.round(slide.leftPct), 33);
+  assert.equal(slide.shownEndSec, 10);
+
+  const short = computeTrimWindowMetrics({
+    videoDurSec: 2.5,
+    slotDurSec: 6,
+    trimStartSec: 1.5,
+  });
+  assert.equal(short.isShort, true);
+  assert.equal(short.canSlide, false);
+  assert.equal(short.clampedStartSec, 0);
+  assert.equal(short.missingSec, 3.5);
+  assert.equal(formatAspectRatioLabel(720, 1280), '9:16');
+});
+
+test('computeSlotDurationSec computes fixed duration from AM scenes and CapCut drafts', () => {
+  const amSlot: TemplateSlot = {
+    key: 'slot-1',
+    am_key: 'am-1',
+    materials: [],
+    width: 720,
+    height: 1280,
+    type: 'photo',
+    start_us: 0,
+  };
+  const amJob: TemplateJobPayload = {
+    engine: 'am',
+    slots: [amSlot],
+    meta: { title: 'AM', width: 720, height: 1280, fps: 30, duration_s: 10 },
+    tier: 'free',
+    status: 'ready',
+    scene: {
+      fps: 30,
+      frames: 300,
+      root: {
+        layers: [
+          { start: 0, stop: 90, kind: 'shape', content: { media: { file: 'am-1' } } },
+          { start: 91, stop: 180, kind: 'shape', content: { media: { file: 'am-1' } } },
+        ],
+      },
+    },
+  };
+  assert.equal(computeSlotDurationSec(amJob, amSlot), 6);
+
+  const ccSlot: TemplateSlot = {
+    key: 'cc-1',
+    materials: ['mat-1'],
+    width: 1080,
+    height: 1920,
+    type: 'video',
+    start_us: 0,
+  };
+  const ccJob: TemplateJobPayload = {
+    engine: 'capcut',
+    slots: [ccSlot],
+    meta: { title: 'CC', width: 1080, height: 1920, fps: 30, duration_s: 12 },
+    tier: 'free',
+    status: 'ready',
+    draft: {
+      tracks: [
+        {
+          segments: [
+            { material_id: 'mat-1', source_timerange: { start: 0, duration: 4_500_000 } },
+          ],
+        },
+      ],
+    },
+  };
+  assert.equal(computeSlotDurationSec(ccJob, ccSlot), 4.5);
+});
+
+test('buildAmSlotMap and buildCapCutDraftWithSlots forward video crop, trimStartSec, and volume', () => {
+  const blob = new Blob([new Uint8Array(32)], { type: 'video/mp4' });
+  const slot: TemplateSlot = {
+    key: 'slot-1',
+    am_key: 'am-1',
+    materials: ['mat-1'],
+    width: 720,
+    height: 1280,
+    type: 'photo',
+    start_us: 0,
+  };
+  const state: SlotMediaState = {
+    slotKey: 'slot-1',
+    kind: 'video',
+    fileName: 'clip.mp4',
+    mimeType: 'video/mp4',
+    width: 1080,
+    height: 1920,
+    durationUs: 10_000_000,
+    trimStartSec: 2.5,
+    volume: 0.75,
+    objectUrl: 'blob:test',
+    blob,
+    origBlob: blob,
+    crop: { panX: 0, panY: 0, zoom: 1, uv: [0.1, 0.2, 0.9, 0.8] },
+    isCustom: true,
+  };
+  const files = new Map([[slot.key, state]]);
+
+  const amJob: TemplateJobPayload = {
+    engine: 'am',
+    slots: [slot],
+    meta: { title: 'AM', width: 720, height: 1280, fps: 30, duration_s: 10 },
+    tier: 'free',
+    status: 'ready',
+  };
+  const amMap = buildAmSlotMap(amJob, files);
+  const amEntry = amMap.get('am-1');
+  assert.ok(amEntry);
+  assert.equal(amEntry.info.kind, 'video');
+  assert.equal(amEntry.trimStartSec, 2.5);
+  assert.equal(amEntry.volume, 0.75);
+  assert.deepEqual(amEntry.crop, [0.1, 0.2, 0.9, 0.8]);
+
+  const ccJob: TemplateJobPayload = {
+    engine: 'capcut',
+    slots: [slot],
+    meta: { title: 'CC', width: 720, height: 1280, fps: 30, duration_s: 10 },
+    tier: 'free',
+    status: 'ready',
+    draft: {
+      materials: { videos: [{ id: 'mat-1', type: 'photo', width: 720, height: 1280 }] },
+      tracks: [
+        {
+          segments: [
+            {
+              material_id: 'mat-1',
+              source_timerange: { start: 0, duration: 5_000_000 },
+              target_timerange: { start: 0, duration: 5_000_000 },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const { draft } = buildCapCutDraftWithSlots(ccJob, files, new Map(), new Map());
+  const d = draft as {
+    materials: { videos: Array<Record<string, unknown>> };
+    tracks: Array<{
+      segments: Array<{ volume: number; source_timerange: { start: number; duration: number } }>;
+    }>;
+  };
+  assert.equal(d.materials.videos[0].type, 'video');
+  assert.equal(d.tracks[0].segments[0].volume, 0.75);
+  assert.deepEqual(d.tracks[0].segments[0].source_timerange, {
+    start: 2_500_000,
+    duration: 5_000_000,
+  });
 });

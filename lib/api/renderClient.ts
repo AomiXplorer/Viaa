@@ -14,7 +14,7 @@ import type {
   TemplateJobPayload,
 } from './types';
 
-export const REFERENCE_RELEASE = '2303f2da52b5233e65f3a972db914ce0cfee0b18';
+export const REFERENCE_RELEASE = '8e30618f7374e7037073f9e45f7f402d77e233fe';
 export const MAX_EXPORT_FPS = 60;
 
 export interface ComputedExportConfig {
@@ -206,7 +206,7 @@ export function createTemplateAssetFetchers(templateId: string, job: TemplateJob
         cached = Promise.all([
           importRuntimeModule<{
             parseAmPack: (buf: ArrayBuffer) => Map<string, { bytes: Uint8Array; mime: string }>;
-          }>(`/releases/${REFERENCE_RELEASE}/am/assets.js?v=20261215-fast-export`),
+          }>(`/releases/${REFERENCE_RELEASE}/am/assets.js?v=20261216-orientation1`),
           fetch(`${base}/am-pack${vq}`, {
             cache: 'no-store',
             credentials: 'same-origin',
