@@ -8,7 +8,6 @@ import {
   ArrowRight,
   AlertCircle,
   ExternalLink,
-  Search,
   X,
 } from 'lucide-react';
 import {
@@ -29,8 +28,6 @@ interface LinkResolverHeroProps {
   inputRef: RefObject<HTMLInputElement | null>;
   onOpenTemplate: (templateId: string) => void;
 }
-
-const SAMPLE_TEMPLATE_URL = 'https://www.capcut.com/template-detail/7367646061826936085';
 
 type Stage = 'idle' | 'searching' | 'importing';
 
@@ -163,11 +160,6 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
     void handleResolve();
   };
 
-  const handleUseSample = () => {
-    setUrlInput(SAMPLE_TEMPLATE_URL);
-    void handleResolve(SAMPLE_TEMPLATE_URL);
-  };
-
   const buttonLabel =
     stage === 'importing'
       ? 'Menyiapkan…'
@@ -185,32 +177,28 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
   return (
     <section
       aria-labelledby="hero-heading"
-      className="border-b border-[var(--anime-rule)] bg-[var(--anime-night)]"
+      className="relative overflow-hidden bg-[var(--anime-night)]"
     >
-      <div className="mx-auto max-w-[1248px] px-4 pb-12 pt-7 sm:px-6 sm:pb-16 sm:pt-10">
-        <div className="grid grid-cols-1 items-start gap-9 lg:grid-cols-12 lg:gap-10">
-          {/* Left: headline + resolver */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[340px] bg-[radial-gradient(ellipse_65%_70%_at_50%_0%,rgba(225,29,72,0.13),transparent_72%)]"
+      />
+      <div className="relative mx-auto max-w-[1248px] px-4 pb-6 pt-8 sm:px-6 sm:pb-7 sm:pt-12">
+        <div className="grid grid-cols-1 items-center gap-9 lg:grid-cols-12 lg:gap-12">
+          {/* Left: TypeGarden headline + clean link resolver */}
           <div className="min-w-0 lg:col-span-7">
-            <p className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.22em] text-[var(--anime-muted)]">
-              <span
-                aria-hidden="true"
-                className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--anime-accent-ink)]"
-              />
-              TemplateViral · Alight Motion &amp; CapCut
-            </p>
+            <TypeGarden />
 
-            <div className="mt-2">
-              <TypeGarden />
-            </div>
+            <form onSubmit={handleSubmit} className="mt-7 sm:mt-8">
+              <label
+                htmlFor="video-link-input"
+                className="mb-2.5 block text-[15px] font-bold tracking-tight text-[var(--anime-ink)] sm:text-base"
+              >
+                Bikin template dari link
+              </label>
 
-            <p className="mt-3 max-w-xl text-[13.5px] leading-relaxed text-[var(--anime-secondary)] sm:text-[15px]">
-              Tempel tautan template Alight Motion atau CapCut, atau tautan video TikTok/YouTube
-              yang memuat presetnya. Viaa langsung menyiapkan editor foto dan ekspor MP4.
-            </p>
-
-            <form onSubmit={handleSubmit} className="mt-6 sm:mt-7">
               <div
-                className={`relative overflow-hidden rounded-xl border bg-[var(--anime-paper)] p-2.5 transition-colors sm:p-3 ${
+                className={`relative overflow-hidden rounded-2xl border bg-[var(--anime-paper)] p-3 transition-colors sm:p-3.5 ${
                   busy
                     ? 'border-[var(--anime-accent-ink)]'
                     : 'border-[var(--anime-rule)] focus-within:border-[var(--anime-accent-ink)]'
@@ -218,100 +206,77 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
               >
                 {busy && <span className="viaa-sweep" aria-hidden="true" />}
 
-                <div className="flex items-center justify-between gap-3 px-1.5 pb-2.5">
-                  <label
-                    htmlFor="video-link-input"
-                    className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-[var(--anime-muted)]"
-                  >
-                    Tautan template
-                  </label>
-                  <span className="truncate font-mono text-[10.5px] text-[var(--anime-muted)]">
-                    TikTok · CapCut · Alight Motion
-                  </span>
+                <div className="flex min-h-[48px] items-center gap-3 px-2">
+                  <Link2
+                    className="h-[18px] w-[18px] shrink-0 text-[var(--anime-muted)]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={inputRef}
+                    id="video-link-input"
+                    type="text"
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="Tempel link video atau template..."
+                    aria-label="Tautan template atau video"
+                    aria-describedby="resolver-hint"
+                    className="h-[46px] w-full min-w-0 bg-transparent text-[15px] text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:outline-none"
+                  />
+                  {urlInput.length > 0 && !busy && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUrlInput('');
+                        setError(null);
+                        setResult(null);
+                        inputRef.current?.focus();
+                      }}
+                      aria-label="Kosongkan kolom tautan"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--anime-muted)] transition-colors hover:bg-[var(--anime-raised)] hover:text-[var(--anime-ink)]"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <div className="flex min-h-[52px] flex-1 items-center gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] px-3.5 transition-colors focus-within:border-[var(--anime-accent-ink)]">
-                    <Link2
-                      className="h-4 w-4 shrink-0 text-[var(--anime-muted)]"
-                      aria-hidden="true"
-                    />
-                    <input
-                      ref={inputRef}
-                      id="video-link-input"
-                      type="text"
-                      inputMode="url"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={urlInput}
-                      onChange={(e) => setUrlInput(e.target.value)}
-                      placeholder="https://alightcreative.com/am/share/u/…/p/…"
-                      aria-label="Tautan template atau video"
-                      aria-describedby="resolver-hint"
-                      className="h-[52px] w-full min-w-0 bg-transparent text-[14.5px] text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:outline-none sm:text-[15px]"
-                    />
-                    {urlInput.length > 0 && !busy && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUrlInput('');
-                          setError(null);
-                          setResult(null);
-                          inputRef.current?.focus();
-                        }}
-                        aria-label="Kosongkan kolom tautan"
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--anime-muted)] transition-colors hover:bg-[var(--anime-raised)] hover:text-[var(--anime-ink)]"
-                      >
-                        <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-
-                  <motion.button
-                    type="submit"
-                    disabled={busy}
-                    whileTap={reduceMotion || busy ? undefined : { scale: 0.97 }}
-                    transition={{ duration: 0.12 }}
-                    className="inline-flex h-[52px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--anime-mint)] px-6 text-sm font-semibold text-[var(--anime-mint-dark)] transition-colors hover:bg-[var(--anime-mint-hover)] disabled:cursor-progress"
-                  >
-                    {busy ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        <span className="tabular-nums">{buttonLabel}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Search className="h-4 w-4" aria-hidden="true" />
-                        <span>Cari</span>
-                      </>
-                    )}
-                  </motion.button>
-                </div>
-
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-1.5">
-                  <button
-                    type="button"
-                    onClick={handleUseSample}
-                    disabled={busy}
-                    className="text-[11.5px] font-semibold text-[var(--anime-accent-ink)] underline-offset-4 transition-colors hover:underline disabled:opacity-60"
-                  >
-                    Coba contoh tautan
-                  </button>
-                  <span id="resolver-hint" className="text-[11px] text-[var(--anime-muted)]">
-                    Tekan Enter untuk mulai mencari
-                  </span>
-                </div>
+                <motion.button
+                  type="submit"
+                  disabled={busy}
+                  whileTap={reduceMotion || busy ? undefined : { scale: 0.985 }}
+                  transition={{ duration: 0.12 }}
+                  className="mt-2.5 inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--anime-mint)] px-6 text-[15px] font-bold tracking-tight text-[var(--anime-mint-dark)] transition-colors hover:bg-[var(--anime-mint-hover)] disabled:cursor-progress"
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span className="tabular-nums">{buttonLabel}</span>
+                    </>
+                  ) : (
+                    <span>Buat template</span>
+                  )}
+                </motion.button>
               </div>
+
+              <p
+                id="resolver-hint"
+                className="mx-auto mt-3.5 max-w-md text-center text-[12.5px] leading-relaxed text-[var(--anime-muted)] sm:text-[13px]"
+              >
+                Bisa dari link CapCut, Alight Motion, atau video TikTok &amp; YouTube yang ada link
+                templatenya.
+              </p>
             </form>
 
-            <p
-              aria-live="polite"
-              className={`mt-2 min-h-[18px] text-[11.5px] text-[var(--anime-muted)] ${
-                stageLabel ? '' : 'opacity-0'
-              }`}
-            >
-              {stageLabel || 'Siap mencari'}
-            </p>
+            {stageLabel && (
+              <p
+                aria-live="polite"
+                className="mt-2 text-center text-xs text-[var(--anime-secondary)]"
+              >
+                {stageLabel}
+              </p>
+            )}
 
             {error && (
               <div
@@ -454,12 +419,12 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
             )}
           </div>
 
-          {/* Right: mascot stays, framed instead of floating */}
-          <div className="lg:col-span-5">
-            <figure className="mx-auto flex w-full max-w-[340px] flex-col items-center rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 pb-3.5 pt-3 lg:ml-auto lg:mr-0">
-              <figcaption className="flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--anime-muted)]">
+          {/* Right: mascot framed cleanly on desktop */}
+          <div className="hidden lg:col-span-5 lg:block">
+            <figure className="ml-auto flex w-full max-w-[330px] flex-col items-center rounded-2xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-5 pb-4 pt-3.5">
+              <figcaption className="flex w-full items-center justify-between gap-2 font-mono text-[10.5px] uppercase tracking-[0.2em] text-[var(--anime-muted)]">
                 <span>Maskot</span>
-                <span>Aomi</span>
+                <span className="text-[var(--anime-rose-ink)]">Aomi</span>
               </figcaption>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -467,14 +432,18 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                 alt="Maskot Aomi berjaket dengan pita pink"
                 width={410}
                 height={615}
-                className="aomi-mascot-mask mt-1 h-[250px] w-auto select-none object-contain sm:h-[300px] lg:h-[330px]"
+                className="aomi-mascot-mask mt-2 h-[320px] w-auto select-none object-contain"
               />
-              <p className="mt-1.5 w-full border-t border-[var(--anime-rule)] pt-2.5 text-[11px] leading-relaxed text-[var(--anime-muted)]">
-                <span className="font-semibold text-[var(--anime-rose-ink)]">Aomi</span> menemani
-                antrean render. Tempel tautan, ganti foto, ekspor MP4.
-              </p>
             </figure>
           </div>
+        </div>
+
+        <div aria-hidden="true" className="mt-8 flex items-center gap-4 sm:mt-10">
+          <div className="h-px flex-1 bg-[var(--anime-rule)]" />
+          <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[var(--anime-muted)]">
+            ATAU
+          </span>
+          <div className="h-px flex-1 bg-[var(--anime-rule)]" />
         </div>
       </div>
     </section>

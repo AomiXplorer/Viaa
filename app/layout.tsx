@@ -1,22 +1,20 @@
 import type { Metadata, Viewport } from 'next';
 import {
-  Bricolage_Grotesque,
-  Nunito_Sans,
+  Outfit,
+  Plus_Jakarta_Sans,
   JetBrains_Mono,
-  Playfair_Display,
 } from 'next/font/google';
 import './globals.css';
 
-const title = Bricolage_Grotesque({
+const title = Outfit({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['500', '600', '700', '800'],
   variable: '--font-title',
   display: 'swap',
 });
 
-const body = Nunito_Sans({
+const body = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
   variable: '--font-body-face',
   display: 'swap',
 });
@@ -25,13 +23,6 @@ const mono = JetBrains_Mono({
   subsets: ['latin'],
   weight: ['400', '500', '600'],
   variable: '--font-mono-face',
-  display: 'swap',
-});
-
-const garden = Playfair_Display({
-  subsets: ['latin'],
-  weight: ['700'],
-  variable: '--font-garden-face',
   display: 'swap',
 });
 
@@ -64,7 +55,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="id"
       data-theme="dark"
       suppressHydrationWarning
-      className={`${title.variable} ${body.variable} ${mono.variable} ${garden.variable}`}
+      className={`${title.variable} ${body.variable} ${mono.variable}`}
     >
       <body
         className="min-h-screen flex flex-col bg-[var(--anime-night)] text-[var(--anime-ink)] antialiased"

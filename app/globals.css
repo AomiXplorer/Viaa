@@ -49,7 +49,7 @@
   --font-display: var(--font-title), system-ui, sans-serif;
   --font-sans: var(--font-body-face), system-ui, sans-serif;
   --font-mono: var(--font-mono-face), ui-monospace, monospace;
-  --font-garden: var(--font-garden-face), Georgia, serif;
+  --font-garden: var(--font-title), system-ui, sans-serif;
 }
 
 *,
@@ -79,6 +79,7 @@ h2,
 h3,
 h4 {
   font-family: var(--font-title), system-ui, sans-serif;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
@@ -105,7 +106,7 @@ h4 {
 .garden-headline__line {
   display: block;
   position: relative;
-  height: 112px;
+  height: 98px;
   min-width: 0;
 }
 
@@ -126,10 +127,18 @@ h4 {
   inset: 0;
   display: flex;
   align-items: center;
-  padding-inline: 2%;
+  justify-content: center;
   white-space: nowrap;
-  font: 700 clamp(30px, 4vw, 52px) / 1.15 var(--font-garden-face), Georgia, serif;
+  font: 700 clamp(30px, 4.2vw, 52px) / 1.1 var(--font-title), system-ui, sans-serif;
+  letter-spacing: -0.025em;
   color: var(--anime-ink);
+}
+
+@media (min-width: 64rem) {
+  .garden-headline__fallback {
+    justify-content: flex-start;
+    padding-inline: 2%;
+  }
 }
 
 .garden-headline__fallback[data-ready="true"] {
@@ -138,10 +147,10 @@ h4 {
 
 @media (max-width: 47.99rem) {
   .garden-headline__line {
-    height: 86px;
+    height: 84px;
   }
   .garden-headline__fallback {
-    font-size: clamp(26px, 7.5vw, 38px);
+    font-size: clamp(28px, 7.6vw, 38px);
   }
 }
 

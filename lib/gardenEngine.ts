@@ -93,6 +93,7 @@ export class GardenEngine {
   F: string;
   colors: GardenPalette;
   layoutText: string | null;
+  align: 'left' | 'center';
   maxDpr: number;
   letters: LetterNode[] = [];
   uid = 1;
@@ -120,7 +121,7 @@ export class GardenEngine {
     canvas: HTMLCanvasElement,
     palette: GardenPalette,
     font: string,
-    options: { layoutText?: string; maxDpr?: number } = {},
+    options: { layoutText?: string; maxDpr?: number; align?: 'left' | 'center' } = {},
   ) {
     this.cv = { current: canvas };
     const ctx = canvas.getContext('2d');
@@ -129,6 +130,7 @@ export class GardenEngine {
     this.F = font;
     this.colors = palette;
     this.layoutText = options.layoutText || null;
+    this.align = options.align || 'left';
     this.maxDpr = options.maxDpr || 2;
     this.rand = this.rng(1703);
     this.resize();
@@ -427,11 +429,10 @@ export class GardenEngine {
     if (this.layoutText) {
       const full = [...this.layoutText];
       const units = full.map((ch) => this.mw(ch));
-      const S = Math.min(
-        H * 0.44,
-        (W * 0.92) / Math.max(0.01, units.reduce((sum, value) => sum + value, 0)),
-      );
-      let x = W * 0.02;
+      const unitSum = Math.max(0.01, units.reduce((sum, value) => sum + value, 0));
+      const S = Math.min(H * 0.43, (W * 0.92) / unitSum);
+      const totalW = unitSum * S;
+      let x = this.align === 'center' ? Math.max(W * 0.02, (W - totalW) / 2) : W * 0.02;
       A.forEach((letter, index) => {
         const w = (units[index] || this.mw(letter.ch)) * S;
         letter.tx = x + w / 2;

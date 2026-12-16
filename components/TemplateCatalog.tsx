@@ -99,25 +99,17 @@ export function TemplateCatalog({
   return (
     <section
       aria-labelledby="catalog-heading"
-      className="mx-auto max-w-[1248px] px-4 py-10 sm:px-6 sm:py-12"
+      className="mx-auto max-w-[1248px] px-4 pb-12 pt-3 sm:px-6 sm:pb-14 sm:pt-4"
     >
       <Reveal>
-        <div className="flex flex-col gap-5 border-b border-[var(--anime-rule)] pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="flex flex-col gap-4 border-b border-[var(--anime-rule)] pb-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
-            <p className="font-mono text-[10.5px] uppercase tracking-[0.22em] text-[var(--anime-muted)]">
-              Katalog
-            </p>
             <h2
               id="catalog-heading"
-              className="mt-1.5 text-xl font-semibold text-[var(--anime-ink)] sm:text-2xl"
+              className="text-xl font-bold tracking-tight text-[var(--anime-ink)] sm:text-2xl"
             >
-              Template siap pakai
+              Pakai template yang sudah ada
             </h2>
-            <p className="mt-1 text-[12.5px] text-[var(--anime-muted)]">
-              {counts.all > 0
-                ? `${counts.all} template terdaftar · klik untuk membuka editor foto`
-                : 'Klik template untuk membuka editor foto dan ekspor MP4'}
-            </p>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">

@@ -34,9 +34,11 @@ export function TypeGarden() {
 
     const readFont = () => {
       const css = getComputedStyle(document.documentElement);
-      const face = css.getPropertyValue('--font-garden-face').trim();
-      return face ? `${face}, Georgia, serif` : 'Georgia, serif';
+      const face = css.getPropertyValue('--font-title').trim();
+      return face ? `${face}, system-ui, sans-serif` : 'system-ui, sans-serif';
     };
+
+    const getAlign = (): 'left' | 'center' => (window.innerWidth < 1024 ? 'center' : 'left');
 
     const palette = readPalette();
     const fontFamily = readFont();
@@ -44,6 +46,7 @@ export function TypeGarden() {
       const g = new GardenEngine(canvas!, palette, fontFamily, {
         layoutText: LINES[index],
         maxDpr: window.innerWidth < 700 ? 1.5 : 2,
+        align: getAlign(),
       });
       g.props.density = 0.48;
       return g;
@@ -126,7 +129,9 @@ export function TypeGarden() {
     };
 
     const resize = new ResizeObserver(() => {
+      const nextAlign = getAlign();
       gardens.forEach((garden) => {
+        garden.align = nextAlign;
         garden.resize();
         garden.tick(33, reduced);
       });
