@@ -90,7 +90,7 @@ export function ViaaAppShell({
               <div className="leading-tight">
                 <p className="text-sm font-semibold text-[var(--anime-ink)]">viaa</p>
                 <p className="text-[11px] text-[var(--anime-muted)]">
-                  Template studio · data dari TemplateViral
+                  Create By RendyZ &amp; AomiX
                 </p>
               </div>
             </div>
