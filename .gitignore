@@ -8,3 +8,4 @@ coverage/
 .vercel
 tsconfig.tsbuildinfo
 *.tsbuildinfo
+package-lock.json

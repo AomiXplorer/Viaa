@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { mergeUnlockTokens, parseUnlockTokens, selectUnlockTokens } from './unlockTokens';
 
 const ALLOWED_UPSTREAM_ORIGIN =
   process.env.TEMPLATEVIRAL_API_BASE?.replace(/\/+$/, '') || 'https://templateviral.web.id';
@@ -71,17 +72,29 @@ export function buildUpstreamUrl(upstreamPath: string, search = ''): string {
   return url.toString();
 }
 
-export function extractUnlockedCookieFromRequest(req: NextRequest): string | null {
-  const bridge = req.cookies.get(COOKIE_BRIDGE_NAME)?.value;
-  if (!bridge) return null;
-  // Support multiple unlocked tokens separated by comma (each token like id.hmac or hex)
-  const sanitized = bridge
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => /^[a-zA-Z0-9_.:-]+$/.test(s))
-    .slice(-20);
-  if (sanitized.length === 0) return null;
-  return sanitized.map((v) => `${UPSTREAM_COOKIE_NAME}=${v}`).join('; ');
+/**
+ * Upstream reads only the first `templateviral_unlocked` cookie, so a request
+ * forwards the single token that belongs to the template it asks for.
+ */
+export function extractUnlockedCookieFromRequest(
+  req: NextRequest,
+  templateId?: string,
+): string | null {
+  const stored = parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value);
+  const selected = selectUnlockTokens(stored, templateId);
+  if (selected.length === 0) return null;
+  return selected.map((token) => `${UPSTREAM_COOKIE_NAME}=${token.value}`).join('; ');
+}
+
+/** `/api/t/<id>/...` carries the template the request needs unlocked. */
+export function templateIdFromUpstreamPath(upstreamPath: string): string | undefined {
+  const match = /^\/api\/t\/([^/]+)/.exec(upstreamPath);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
 }
 
 export function parseUpstreamUnlockedCookies(setCookieHeaders: string[]): string[] {
@@ -171,7 +184,10 @@ export async function proxyToUpstream(
   headers.set('origin', ALLOWED_UPSTREAM_ORIGIN);
   headers.set('referer', `${ALLOWED_UPSTREAM_ORIGIN}/`);
 
-  const upstreamCookie = extractUnlockedCookieFromRequest(req);
+  const upstreamCookie = extractUnlockedCookieFromRequest(
+    req,
+    templateIdFromUpstreamPath(upstreamPath),
+  );
   if (upstreamCookie) {
     headers.set('cookie', upstreamCookie);
   }
@@ -246,14 +262,11 @@ export async function proxyToUpstream(
   });
 
   if (newlyUnlocked.length > 0) {
-    const prev = req.cookies.get(COOKIE_BRIDGE_NAME)?.value || '';
-    const merged = Array.from(
-      new Set([
-        ...prev.split(',').map((s) => s.trim()).filter(Boolean),
-        ...newlyUnlocked,
-      ]),
-    ).slice(-20);
-    response.cookies.set(COOKIE_BRIDGE_NAME, merged.join(','), {
+    const merged = mergeUnlockTokens(
+      parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value),
+      newlyUnlocked,
+    );
+    response.cookies.set(COOKIE_BRIDGE_NAME, merged.map((token) => token.value).join(','), {
       httpOnly: true,
       sameSite: 'lax',
       path: '/',

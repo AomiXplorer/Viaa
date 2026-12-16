@@ -47,16 +47,26 @@ See `.env.example`:
 
 ## Home Page
 
+- No top navigation bar: the hero and the catalog's own filter tabs carry the page, and the brand plus the AomiX credit sit in the footer.
 - Dark-only palette (`--anime-*` tokens in `app/globals.css`, taken from the Aznime palette); the light theme and `ThemeToggle` were removed.
 - `TypeGarden` paints the headline into a canvas with the same token colors.
 - `Reveal` fades sections in on scroll, `TemplateCover` blurs each thumbnail until it decodes so the grid no longer flashes, and the search button runs a sweep plus a staged label (`Mencari…` / `Antrean #n` / `Menyiapkan…`) while it works.
 - The mascot sits in a framed card next to the search panel.
 
+## Upstream Unlock Tokens
+
+An imported template is only readable while the request carries its
+`templateviral_unlocked` token, and the upstream honours just the **first**
+cookie of that name. The bridge in `lib/proxy/unlockTokens.ts` therefore stores
+the tokens as a comma list and forwards the single token that matches the
+template id in the request path, newest first. Forwarding the whole list is what
+made `/api/t/:id` answer 404 for a template that had just been imported.
+
 ## Local Development & Verification
 
 ```bash
 npm install
-npx tsx --test lib/api/core.test.ts
+npx tsx --test lib/api/core.test.ts lib/proxy/unlockTokens.test.ts
 npm run lint
 npm run build
 ```

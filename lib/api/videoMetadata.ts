@@ -46,7 +46,9 @@ export async function fetchTemplateMetadata(
   });
 
   if (res.status === 404) {
-    throw new Error('Template not found or expired. Try resolving the original link again.');
+    throw new Error(
+      'Template tidak ditemukan atau tautannya sudah kedaluwarsa. Tempel ulang tautan template dari aplikasinya.'
+    );
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -66,7 +68,9 @@ export async function fetchTemplateJob(
   });
 
   if (res.status === 404) {
-    throw new Error('Template project payload not found. Re-import the link to unlock it.');
+    throw new Error(
+      'Data proyek template tidak bisa dibuka. Tempel ulang tautan template untuk membukanya lagi.'
+    );
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

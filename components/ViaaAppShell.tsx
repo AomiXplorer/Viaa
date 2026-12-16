@@ -2,12 +2,11 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowUpRight } from 'lucide-react';
 import type { CatalogKind } from '@/lib/api/videoMetadata';
 import type { TemplateSummary } from '@/lib/api/types';
-import { AOMIX_WHATSAPP_URL, TopNav } from './TopNav';
+import { AOMIX_WHATSAPP_URL } from '@/lib/site';
 import { LinkResolverHero } from './LinkResolverHero';
 import { TemplateCatalog } from './TemplateCatalog';
 import { TemplateEditorStudio } from './TemplateEditorStudio';
@@ -40,17 +39,6 @@ export function ViaaAppShell({
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--anime-night)] text-[var(--anime-ink)]">
-      <TopNav
-        activeFilter={kind}
-        onFilterChange={(k) => {
-          setKind(k);
-          if (activeTemplateId) {
-            setActiveTemplateId(null);
-            router.push('/');
-          }
-        }}
-      />
-
       <main className="flex-1">
         <AnimatePresence mode="wait">
           {activeTemplateId ? (
@@ -113,12 +101,6 @@ export function ViaaAppShell({
             </div>
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-[var(--anime-muted)]">
-              <Link
-                href="/docs"
-                className="font-semibold text-[var(--anime-secondary)] transition-colors hover:text-[var(--anime-accent-ink)]"
-              >
-                Dokumentasi API
-              </Link>
               <a
                 href={AOMIX_WHATSAPP_URL}
                 target="_blank"
