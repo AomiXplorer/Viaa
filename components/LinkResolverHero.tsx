@@ -13,6 +13,7 @@ import {
 import {
   importPresetLink,
   resolveVideoLink,
+  saveTemplateSourceUrl,
 } from '@/lib/api/videoResolver';
 import { localizeUpstreamError, parseTemplateLink } from '@/lib/api/linkParser';
 import { getTemplateCoverUrl } from '@/lib/api/videoMetadata';
@@ -141,6 +142,7 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
       if (!targetId) {
         throw new Error('Template gagal dimuat.');
       }
+      saveTemplateSourceUrl(targetId, preset.link);
       onOpenTemplate(targetId);
     } catch (err) {
       setError(
@@ -374,10 +376,15 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                           className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] p-3 sm:flex-row sm:items-center"
                         >
                           <div className="flex min-w-0 items-center gap-3">
-                            {templateId && (
+                            {(templateId || result.data.post?.cover) && (
                               <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded border border-[var(--anime-rule)] bg-[var(--anime-raised)]">
                                 <TemplateCover
-                                  src={getTemplateCoverUrl(templateId)}
+                                  src={
+                                    templateId
+                                      ? getTemplateCoverUrl(templateId)
+                                      : (result.data.post?.cover as string)
+                                  }
+                                  fallbackSrc={templateId ? result.data.post?.cover : undefined}
                                   alt={preset.title}
                                 />
                               </div>

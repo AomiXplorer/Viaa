@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   mergeUnlockTokens,
   parseUnlockTokens,
-  removeUnlockToken,
   selectUnlockTokens,
 } from './unlockTokens';
 
@@ -103,10 +102,6 @@ export function templateIdFromUpstreamPath(upstreamPath: string): string | undef
   }
 }
 
-function isTemplateCoreEndpoint(upstreamPath: string): boolean {
-  return /^\/api\/t\/[^/]+(?:\/job)?$/.test(upstreamPath);
-}
-
 export function parseUpstreamUnlockedCookies(setCookieHeaders: string[]): string[] {
   const found: string[] = [];
   for (const header of setCookieHeaders) {
@@ -163,6 +158,7 @@ export async function proxyToUpstream(
     cacheControl?: string;
     isReleaseAsset?: boolean;
     rateLimit?: number;
+    forwardUnlockCookie?: boolean;
   } = {},
 ): Promise<NextResponse> {
   const ip = getClientIp(req);
@@ -204,9 +200,11 @@ export async function proxyToUpstream(
   headers.set('referer', `${ALLOWED_UPSTREAM_ORIGIN}/`);
 
   const targetTemplateId = templateIdFromUpstreamPath(upstreamPath);
-  const upstreamCookie = extractUnlockedCookieFromRequest(req, targetTemplateId);
-  if (upstreamCookie) {
-    headers.set('cookie', upstreamCookie);
+  if (options.forwardUnlockCookie !== false && targetTemplateId) {
+    const upstreamCookie = extractUnlockedCookieFromRequest(req, targetTemplateId);
+    if (upstreamCookie) {
+      headers.set('cookie', upstreamCookie);
+    }
   }
 
   let body: ArrayBuffer | undefined;
@@ -249,9 +247,10 @@ export async function proxyToUpstream(
   }
 
   const resHeaders = new Headers();
+  const hasEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
   const passthroughHeaders = [
     'content-type',
-    'content-length',
+    ...(hasEncoding ? [] : ['content-length']),
     'content-range',
     'accept-ranges',
     'x-unzipped-length',
@@ -294,9 +293,8 @@ export async function proxyToUpstream(
     headers: resHeaders,
   });
 
-  const existingTokens = parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value);
-
   if (newlyUnlocked.length > 0) {
+    const existingTokens = parseUnlockTokens(req.cookies.get(COOKIE_BRIDGE_NAME)?.value);
     const merged = mergeUnlockTokens(existingTokens, newlyUnlocked);
     response.cookies.set(COOKIE_BRIDGE_NAME, merged.map((token) => token.value).join(','), {
       httpOnly: true,
@@ -305,25 +303,6 @@ export async function proxyToUpstream(
       maxAge: 60 * 60 * 24 * 30,
       secure: process.env.NODE_ENV === 'production',
     });
-  } else if (
-    targetTemplateId &&
-    upstreamRes.status === 404 &&
-    isTemplateCoreEndpoint(upstreamPath) &&
-    existingTokens.some((t) => t.templateId === targetTemplateId)
-  ) {
-    // Strip stale/rejected unlock token so future attempts don't stay poisoned
-    const cleaned = removeUnlockToken(existingTokens, targetTemplateId);
-    if (cleaned.length > 0) {
-      response.cookies.set(COOKIE_BRIDGE_NAME, cleaned.map((token) => token.value).join(','), {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 30,
-        secure: process.env.NODE_ENV === 'production',
-      });
-    } else {
-      response.cookies.delete(COOKIE_BRIDGE_NAME);
-    }
   }
 
   return response;

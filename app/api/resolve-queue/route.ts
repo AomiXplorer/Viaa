@@ -10,5 +10,6 @@ export async function GET(req: NextRequest) {
     maxRetries: 1,
     rateLimit: 180,
     cacheControl: 'private, no-store, no-cache, must-revalidate',
+    forwardUnlockCookie: false,
   });
 }

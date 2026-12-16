@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateAndDetectUrl } from './videoResolver';
+import {
+  isImportTerminalFailure,
+  isImportTerminalSuccess,
+  validateAndDetectUrl,
+} from './videoResolver';
 import { localizeUpstreamError, parseTemplateLink } from './linkParser';
 import { computeCenterCrop, computeCropFromPanZoom } from './photoUpload';
 import { reorderSlotOrder } from './editorConfig';
@@ -148,4 +152,16 @@ test('localizeUpstreamError translates resolver, network, and queue conflict err
     /masih diproses di antrean server/i,
   );
   assert.equal(localizeUpstreamError(undefined, 'fallback'), 'fallback');
+});
+
+test('import terminal status helpers only complete on terminal statuses', () => {
+  assert.equal(isImportTerminalSuccess({ status: 'queued' }), false);
+  assert.equal(isImportTerminalSuccess({ status: 'processing' }), false);
+  assert.equal(isImportTerminalSuccess({ status: 'running' }), false);
+  assert.equal(isImportTerminalSuccess({ status: 'exists' }), true);
+  assert.equal(isImportTerminalSuccess({ status: 'done' }), true);
+  assert.equal(isImportTerminalSuccess({ status: 'ready' }), true);
+  assert.equal(isImportTerminalFailure({ status: 'failed' }), true);
+  assert.equal(isImportTerminalFailure({ status: 'error' }), true);
+  assert.equal(isImportTerminalFailure({ status: 'queued' }), false);
 });

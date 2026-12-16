@@ -13,5 +13,6 @@ export async function GET(
     timeoutMs: 12_000,
     maxRetries: 2,
     cacheControl: 'private, no-store, no-cache, must-revalidate',
+    forwardUnlockCookie: false,
   });
 }

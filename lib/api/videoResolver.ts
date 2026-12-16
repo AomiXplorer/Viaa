@@ -79,33 +79,45 @@ export function validateAndDetectUrl(rawInput: string): UrlValidationResult {
 
 const SOURCE_URL_PREFIX = 'viaa:source:';
 const RESOLVE_KEY_PREFIX = 'viaa:resolve-key:';
+const SOURCE_URL_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function saveTemplateSourceUrl(templateId: string, presetUrl: string): void {
   if (typeof window === 'undefined' || !templateId || !presetUrl) return;
+  const payload = JSON.stringify({ url: presetUrl, savedAt: Date.now() });
   try {
-    sessionStorage.setItem(
-      `${SOURCE_URL_PREFIX}${templateId}`,
-      JSON.stringify({ url: presetUrl, savedAt: Date.now() }),
-    );
+    localStorage.setItem(`${SOURCE_URL_PREFIX}${templateId}`, payload);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    sessionStorage.setItem(`${SOURCE_URL_PREFIX}${templateId}`, payload);
   } catch {
     // Ignore storage errors
   }
 }
 
-export function loadTemplateSourceUrl(templateId: string): string | null {
-  if (typeof window === 'undefined' || !templateId) return null;
+function readSourceUrlFromStore(store: Storage, key: string): string | null {
   try {
-    const raw = sessionStorage.getItem(`${SOURCE_URL_PREFIX}${templateId}`);
+    const raw = store.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { url?: string; savedAt?: number };
-    if (!parsed.url || (parsed.savedAt && Date.now() - parsed.savedAt > 6 * 60 * 60 * 1000)) {
-      sessionStorage.removeItem(`${SOURCE_URL_PREFIX}${templateId}`);
+    if (!parsed.url || (parsed.savedAt && Date.now() - parsed.savedAt > SOURCE_URL_TTL_MS)) {
+      store.removeItem(key);
       return null;
     }
     return parsed.url;
   } catch {
     return null;
   }
+}
+
+export function loadTemplateSourceUrl(templateId: string): string | null {
+  if (typeof window === 'undefined' || !templateId) return null;
+  const key = `${SOURCE_URL_PREFIX}${templateId}`;
+  return (
+    readSourceUrlFromStore(localStorage, key) ??
+    readSourceUrlFromStore(sessionStorage, key)
+  );
 }
 
 function getOrReuseResolveKey(normalizedUrl: string): string {
@@ -145,6 +157,14 @@ export function generateResolveKey(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
+export function isImportTerminalSuccess(data: Pick<ImportPresetResponse, 'status'>): boolean {
+  return data.status === 'exists' || data.status === 'done' || data.status === 'ready';
+}
+
+export function isImportTerminalFailure(data: Pick<ImportPresetResponse, 'status'>): boolean {
+  return data.status === 'failed' || data.status === 'error';
+}
+
 export async function pollResolveQueue(
   key: string,
   signal?: AbortSignal,
@@ -169,7 +189,9 @@ async function waitForQueueToFinish(
 ): Promise<boolean> {
   const initial = await pollResolveQueue(key, signal);
   if (initial) onQueueUpdate?.(initial);
-  if (!initial || (initial.state !== 'queued' && initial.state !== 'running')) {
+  if (!initial) return false;
+  if (initial.state === 'done') return true;
+  if (initial.state !== 'queued' && initial.state !== 'running') {
     return false;
   }
 
@@ -274,9 +296,15 @@ export async function resolveVideoLink(
       await new Promise((r) => setTimeout(r, 2200));
       if (!options.signal?.aborted) {
         const retryKey = rotateStoredResolveKey(normalizedUrl);
-        return await submitOnce(retryKey);
+        try {
+          return await submitOnce(retryKey);
+        } catch (retryErr) {
+          clearStoredResolveKey(normalizedUrl);
+          throw retryErr;
+        }
       }
     }
+    clearStoredResolveKey(normalizedUrl);
     throw err;
   }
 }
@@ -310,12 +338,12 @@ export async function importPresetLink(
     throw new Error(data.error || `Template import failed (HTTP ${res.status}).`);
   }
 
-  // If queued, poll /api/imports/:id until ready
-  if ((data.status === 'queued' || data.status === 'processing') && data.id) {
+  // If queued/processing, poll /api/imports/:id until upstream finishes writing the project files
+  if (!isImportTerminalSuccess(data) && data.id) {
     const completed = await pollImportJob(data.id, signal);
     rememberImportedTemplates(presetUrl, completed);
 
-    // Trigger fast follow-up POST when queued job finishes so upstream guarantees Set-Cookie unlock
+    // Follow-up POST after job finishes guarantees upstream issues Set-Cookie unlock
     if (completed.template) {
       try {
         const confirmRes = await fetch('/api/imports', {
@@ -328,7 +356,7 @@ export async function importPresetLink(
         });
         if (confirmRes.ok) {
           const confirmData = (await confirmRes.json().catch(() => null)) as ImportPresetResponse | null;
-          if (confirmData && (confirmData.template || confirmData.templates?.length)) {
+          if (confirmData && isImportTerminalSuccess(confirmData) && (confirmData.template || confirmData.templates?.length)) {
             rememberImportedTemplates(presetUrl, confirmData);
             return confirmData;
           }
@@ -348,11 +376,11 @@ export async function pollImportJob(
   importId: string,
   signal?: AbortSignal,
 ): Promise<ImportPresetResponse> {
-  const maxAttempts = 40;
+  const maxAttempts = 45;
   let notFoundRetries = 0;
   for (let i = 0; i < maxAttempts; i++) {
     if (signal?.aborted) throw new Error('Import cancelled.');
-    await new Promise((r) => setTimeout(r, Math.min(3000, 1000 + i * 250)));
+    await new Promise((r) => setTimeout(r, Math.min(2500, 900 + i * 200)));
 
     const res = await fetch(`/api/imports/${encodeURIComponent(importId)}`, {
       cache: 'no-store',
@@ -370,10 +398,10 @@ export async function pollImportJob(
     if (!res.ok) continue;
 
     const data = (await res.json()) as ImportPresetResponse;
-    if (data.status === 'failed') {
+    if (isImportTerminalFailure(data)) {
       throw new Error(data.error || 'Template import failed.');
     }
-    if (data.template || data.status === 'exists' || data.status === 'done' || data.status === 'ready') {
+    if (isImportTerminalSuccess(data)) {
       return data;
     }
   }

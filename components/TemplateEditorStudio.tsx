@@ -190,23 +190,38 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
     pruneStaleEditorSnapshots();
 
     async function fetchMetaAndJobWithAutoUnlock(): Promise<[TemplateMetadata, TemplateJobPayload]> {
-      try {
-        return await Promise.all([
+      const fetchPair = () =>
+        Promise.all([
           fetchTemplateMetadata(templateId, ctrl.signal),
           fetchTemplateJob(templateId, ctrl.signal),
         ]);
+
+      try {
+        return await fetchPair();
       } catch (err) {
         const isNotFound =
           err instanceof TemplateHttpError && err.status === 404;
-        const sourceUrl = isNotFound ? loadTemplateSourceUrl(templateId) : null;
-        if (sourceUrl && !ctrl.signal.aborted) {
-          await importPresetLink(sourceUrl, null, ctrl.signal);
-          return await Promise.all([
-            fetchTemplateMetadata(templateId, ctrl.signal),
-            fetchTemplateJob(templateId, ctrl.signal),
-          ]);
+        if (!isNotFound || ctrl.signal.aborted) {
+          throw err;
         }
-        throw err;
+
+        const sourceUrl = loadTemplateSourceUrl(templateId);
+        if (sourceUrl) {
+          await importPresetLink(sourceUrl, null, ctrl.signal);
+          await new Promise((r) => setTimeout(r, 250));
+          try {
+            return await fetchPair();
+          } catch (retryErr) {
+            const stillNotFound =
+              retryErr instanceof TemplateHttpError && retryErr.status === 404;
+            if (!stillNotFound || ctrl.signal.aborted) throw retryErr;
+          }
+        }
+
+        // Brief fallback wait in case upstream just finished writing the project payload
+        await new Promise((r) => setTimeout(r, 700));
+        if (ctrl.signal.aborted) throw err;
+        return await fetchPair();
       }
     }
 

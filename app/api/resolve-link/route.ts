@@ -56,5 +56,6 @@ export async function POST(req: NextRequest) {
     maxRetries: 0,
     rateLimit: 40,
     cacheControl: 'private, no-store, no-cache, must-revalidate',
+    forwardUnlockCookie: false,
   });
 }
