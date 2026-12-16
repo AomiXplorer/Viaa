@@ -11,6 +11,7 @@ import { AOMIX_WHATSAPP_URL, TopNav } from './TopNav';
 import { LinkResolverHero } from './LinkResolverHero';
 import { TemplateCatalog } from './TemplateCatalog';
 import { TemplateEditorStudio } from './TemplateEditorStudio';
+import { Reveal } from './Reveal';
 
 interface ViaaAppShellProps {
   initialKind?: CatalogKind;
@@ -91,34 +92,45 @@ export function ViaaAppShell({
         </AnimatePresence>
       </main>
 
-      <footer className="border-t border-[var(--anime-rule)] bg-[var(--anime-paper)] py-6">
-        <div className="mx-auto max-w-[1248px] px-4 sm:px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--anime-muted)]">
-          <div className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/mascot/aomi-avatar.webp"
-              alt="Aomi"
-              width={28}
-              height={28}
-              className="h-7 w-7 rounded-full object-cover border border-[var(--anime-rule)]"
-            />
-            <span className="font-semibold text-[var(--anime-ink)]">viaa</span>
-            <span aria-hidden="true">·</span>
-            <Link href="/docs" className="hover:text-[var(--anime-accent-ink)] transition-colors">
-              API
-            </Link>
-          </div>
+      <footer className="border-t border-[var(--anime-rule)] bg-[var(--anime-paper)]">
+        <Reveal y={10} className="mx-auto max-w-[1248px] px-4 py-7 sm:px-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/mascot/aomi-avatar.webp"
+                alt="Aomi"
+                width={32}
+                height={32}
+                className="h-8 w-8 rounded-full border border-[var(--anime-rule)] object-cover"
+              />
+              <div className="leading-tight">
+                <p className="text-sm font-semibold text-[var(--anime-ink)]">viaa</p>
+                <p className="text-[11px] text-[var(--anime-muted)]">
+                  Template studio · data dari TemplateViral
+                </p>
+              </div>
+            </div>
 
-          <a
-            href={AOMIX_WHATSAPP_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-night)] px-4 py-2 text-xs font-semibold text-[var(--anime-ink)] hover:border-[var(--anime-accent-ink)] hover:bg-[var(--anime-raised)] transition-colors"
-          >
-            <span>Credit: AomiX</span>
-            <ArrowUpRight className="h-3.5 w-3.5 text-[var(--anime-accent-ink)]" aria-hidden="true" />
-          </a>
-        </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-[var(--anime-muted)]">
+              <Link
+                href="/docs"
+                className="font-semibold text-[var(--anime-secondary)] transition-colors hover:text-[var(--anime-accent-ink)]"
+              >
+                Dokumentasi API
+              </Link>
+              <a
+                href={AOMIX_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[var(--anime-rule)] px-3 py-1.5 font-semibold text-[var(--anime-ink)] transition-colors hover:border-[var(--anime-accent-ink)] hover:text-[var(--anime-accent-ink)]"
+              >
+                <span>Credit: AomiX</span>
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        </Reveal>
       </footer>
     </div>
   );

@@ -2,6 +2,22 @@
 
 Viaa is a Next.js (App Router, TypeScript, Tailwind CSS) functional integration client for the TemplateViral API (`https://templateviral.web.id`), enabling link resolution, photo slot customization, crop/zoom/reorder, reference engine preview & MP4 export, and export job telemetry tracking without server-side FFmpeg.
 
+## Link Routing
+
+The search box accepts three kinds of links, and each one takes its own route:
+
+| Pasted link | Detected by (`lib/api/linkParser.ts`) | Route |
+| --- | --- | --- |
+| Alight Motion share link (`alightcreative.com/am/share/...`) | host + path | `POST /api/imports` → `/t/:id` editor |
+| CapCut template link (`capcut.com/template-detail/<id>`, `capcut.com/t/<code>`) | host + path | `POST /api/imports` → `/t/:id` editor |
+| TikTok / YouTube post | host | `POST /api/resolve-link` → preset picker → import |
+
+CapCut and Alight Motion links never go through the video resolver, so they no
+longer bounce back with the resolver's "paste a TikTok or YouTube link" answer.
+Upstream rejections are translated into Indonesian guidance in
+`localizeUpstreamError`, and short Alight Motion links without a `/p/` segment are
+called out specifically.
+
 ## End-to-End API Flow
 
 1. **Link Resolution**: `POST /api/resolve-link` `{ url, key }` + queue polling via `GET /api/resolve-queue?key=...`
@@ -13,6 +29,7 @@ Viaa is a Next.js (App Router, TypeScript, Tailwind CSS) functional integration 
 
 ## Modular Client Architecture (`lib/api/`)
 
+- `linkParser.ts` — Pasted-text normalisation and CapCut/Alight Motion vs TikTok/YouTube routing
 - `videoResolver.ts` — URL validation, platform detection, resolver + queue polling, and import unlock
 - `videoMetadata.ts` — Template catalog, metadata, job payloads, and asset URL builders
 - `photoUpload.ts` — Photo decoding, `/api/convert-media` fallback, aspect-fill crop math, and cropped Blob rendering
@@ -27,6 +44,13 @@ See `.env.example`:
 
 - `TEMPLATEVIRAL_API_BASE` — Upstream reference API base URL (default: `https://templateviral.web.id`)
 - `TEMPLATEVIRAL_RELEASE` — Reference release bundle hash
+
+## Home Page
+
+- Dark-only palette (`--anime-*` tokens in `app/globals.css`, taken from the Aznime palette); the light theme and `ThemeToggle` were removed.
+- `TypeGarden` paints the headline into a canvas with the same token colors.
+- `Reveal` fades sections in on scroll, `TemplateCover` blurs each thumbnail until it decodes so the grid no longer flashes, and the search button runs a sweep plus a staged label (`Mencari…` / `Antrean #n` / `Menyiapkan…`) while it works.
+- The mascot sits in a framed card next to the search panel.
 
 ## Local Development & Verification
 

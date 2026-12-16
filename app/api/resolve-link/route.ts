@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { proxyToUpstream } from '@/lib/proxy/upstream';
+import { parseTemplateLink } from '@/lib/api/linkParser';
 import { validateAndDetectUrl } from '@/lib/api/videoResolver';
 
 export async function POST(req: NextRequest) {
@@ -15,6 +16,20 @@ export async function POST(req: NextRequest) {
     parsed = JSON.parse(rawText) as { url?: string; key?: string };
   } catch {
     return NextResponse.json({ error: 'Malformed JSON payload' }, { status: 400 });
+  }
+
+  // Template links (CapCut / Alight Motion) belong to /api/imports. Answering
+  // here with the upstream's "Paste a valid TikTok or YouTube video link."
+  // error is what confused users, so short-circuit with an actionable message.
+  const classified = parseTemplateLink(parsed.url || '');
+  if (classified?.kind === 'template') {
+    return NextResponse.json(
+      {
+        error:
+          'Tautan template terdeteksi. Tempel langsung di kolom Cari agar Viaa membuka templatenya.',
+      },
+      { status: 400 },
+    );
   }
 
   const check = validateAndDetectUrl(parsed.url || '');

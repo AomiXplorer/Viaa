@@ -1,18 +1,21 @@
 'use client';
 
 import { useState, type RefObject } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   Link2,
   Loader2,
   ArrowRight,
   AlertCircle,
   ExternalLink,
+  Search,
+  X,
 } from 'lucide-react';
 import {
   importPresetLink,
   resolveVideoLink,
-  validateAndDetectUrl,
 } from '@/lib/api/videoResolver';
+import { localizeUpstreamError, parseTemplateLink } from '@/lib/api/linkParser';
 import { getTemplateCoverUrl } from '@/lib/api/videoMetadata';
 import type {
   ResolveLinkResponse,
@@ -20,49 +23,111 @@ import type {
   ResolvedPreset,
 } from '@/lib/api/types';
 import { TypeGarden } from './TypeGarden';
+import { TemplateCover } from './TemplateCover';
 
 interface LinkResolverHeroProps {
   inputRef: RefObject<HTMLInputElement | null>;
   onOpenTemplate: (templateId: string) => void;
 }
 
-const SAMPLE_TIKTOK_URL = 'https://vt.tiktok.com/ZSGPR3TK9/';
+const SAMPLE_TEMPLATE_URL = 'https://www.capcut.com/template-detail/7367646061826936085';
+
+type Stage = 'idle' | 'searching' | 'importing';
+
+interface TemplateVariant {
+  id: string;
+  title: string;
+  ratio?: string;
+}
+
+type ResultState =
+  | { kind: 'template'; title?: string; templates: TemplateVariant[] }
+  | { kind: 'social'; data: ResolveLinkResponse }
+  | null;
 
 export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroProps) {
   const [urlInput, setUrlInput] = useState('');
-  const [resolving, setResolving] = useState(false);
+  const [stage, setStage] = useState<Stage>('idle');
   const [importingId, setImportingId] = useState<string | null>(null);
   const [queueStatus, setQueueStatus] = useState<ResolveQueueStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [resolved, setResolved] = useState<ResolveLinkResponse | null>(null);
+  const [result, setResult] = useState<ResultState>(null);
+  const reduceMotion = useReducedMotion();
+
+  const busy = stage !== 'idle';
 
   const handleResolve = async (targetUrl?: string) => {
     const candidate = (targetUrl ?? urlInput).trim();
-    const check = validateAndDetectUrl(candidate);
-    if (!check.valid) {
-      setError(check.error || 'Tautan tidak valid.');
-      setResolved(null);
+    setError(null);
+    setResult(null);
+    setQueueStatus(null);
+
+    const link = parseTemplateLink(candidate);
+    if (!link) {
+      setError(
+        'Tautan belum dikenali. Tempel tautan template CapCut, preset Alight Motion, atau video TikTok/YouTube.',
+      );
+      inputRef.current?.focus();
       return;
     }
 
-    setError(null);
-    setResolving(true);
-    setQueueStatus(null);
-    setResolved(null);
+    setUrlInput(candidate);
 
-    try {
-      const data = await resolveVideoLink(check.normalizedUrl, {
-        onQueueUpdate: (q) => setQueueStatus(q),
-      });
+    // Template links (CapCut / Alight Motion) are imported directly. Only
+    // TikTok / YouTube posts need the resolver scan.
+    if (link.kind === 'template') {
+      setStage('importing');
+      try {
+        const imported = await importPresetLink(link.url);
+        const variants: TemplateVariant[] = imported.templates?.length
+          ? imported.templates
+          : imported.template
+            ? [{ id: imported.template, title: imported.title || 'Template', ratio: undefined }]
+            : [];
 
-      if (!data.presets?.length && !data.external_links?.length) {
-        setError('Preset CapCut atau Alight Motion tidak ditemukan pada tautan ini.');
+        if (!variants.length) {
+          throw new Error(
+            imported.error ||
+              'Template tidak ditemukan. Pastikan tautan dibuka dari aplikasi Alight Motion atau CapCut.',
+          );
+        }
+        if (variants.length === 1) {
+          onOpenTemplate(variants[0].id);
+          return;
+        }
+        setResult({ kind: 'template', title: imported.title, templates: variants });
+      } catch (err) {
+        setError(
+          localizeUpstreamError(
+            err instanceof Error ? err.message : undefined,
+            undefined,
+            link.app,
+          ),
+        );
+      } finally {
+        setStage('idle');
       }
-      setResolved(data);
+      return;
+    }
+
+    setStage('searching');
+    try {
+      const data = await resolveVideoLink(link.url, { onQueueUpdate: setQueueStatus });
+      if (!data.presets?.length) {
+        setError(
+          'Tidak ada preset CapCut atau Alight Motion di tautan itu. Coba tautan video lain, atau tempel tautan templatenya langsung.',
+        );
+      }
+      setResult({ kind: 'social', data });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memproses tautan.');
+      setError(
+        localizeUpstreamError(
+          err instanceof Error ? err.message : undefined,
+          'Gagal memindai tautan. Coba lagi sebentar.',
+        ),
+      );
     } finally {
-      setResolving(false);
+      setStage('idle');
       setQueueStatus(null);
     }
   };
@@ -71,14 +136,22 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
     setError(null);
     setImportingId(preset.id);
     try {
-      const imp = await importPresetLink(preset.link, resolved?.post || null);
-      const targetId = imp.template || preset.existing_template?.id;
+      const imported = await importPresetLink(
+        preset.link,
+        result?.kind === 'social' ? result.data.post || null : null,
+      );
+      const targetId = imported.template || preset.existing_template?.id;
       if (!targetId) {
         throw new Error('Template gagal dimuat.');
       }
       onOpenTemplate(targetId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal membuka template di editor.');
+      setError(
+        localizeUpstreamError(
+          err instanceof Error ? err.message : undefined,
+          'Gagal membuka template di editor.',
+        ),
+      );
     } finally {
       setImportingId(null);
     }
@@ -86,116 +159,238 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     void handleResolve();
   };
 
   const handleUseSample = () => {
-    setUrlInput(SAMPLE_TIKTOK_URL);
-    void handleResolve(SAMPLE_TIKTOK_URL);
+    setUrlInput(SAMPLE_TEMPLATE_URL);
+    void handleResolve(SAMPLE_TEMPLATE_URL);
   };
+
+  const buttonLabel =
+    stage === 'importing'
+      ? 'Menyiapkan…'
+      : queueStatus && queueStatus.position > 0
+        ? `Antrean #${queueStatus.position}`
+        : 'Mencari…';
+
+  const stageLabel =
+    stage === 'importing'
+      ? 'Membuka template dan menyiapkan editor…'
+      : stage === 'searching'
+        ? 'Memindai video untuk preset CapCut & Alight Motion…'
+        : '';
 
   return (
     <section
       aria-labelledby="hero-heading"
-      className="relative border-b border-[var(--anime-rule)] bg-[var(--anime-night)] pt-6 pb-8 sm:pt-10 sm:pb-12"
+      className="border-b border-[var(--anime-rule)] bg-[var(--anime-night)]"
     >
-      <div className="mx-auto max-w-[1248px] px-4 sm:px-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
-          {/* Left column: TypeGarden + Link Input */}
-          <div className="lg:col-span-7 min-w-0">
-            <TypeGarden />
-
-            <p className="mt-3 max-w-lg text-sm sm:text-base text-[var(--anime-muted)]">
-              Tempel link TikTok, CapCut, atau Alight Motion untuk langsung ganti foto dan ekspor MP4.
+      <div className="mx-auto max-w-[1248px] px-4 pb-12 pt-7 sm:px-6 sm:pb-16 sm:pt-10">
+        <div className="grid grid-cols-1 items-start gap-9 lg:grid-cols-12 lg:gap-10">
+          {/* Left: headline + resolver */}
+          <div className="min-w-0 lg:col-span-7">
+            <p className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.22em] text-[var(--anime-muted)]">
+              <span
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--anime-accent-ink)]"
+              />
+              TemplateViral · Alight Motion &amp; CapCut
             </p>
 
-            {/* Link resolver form */}
-            <form onSubmit={handleSubmit} className="mt-6 max-w-xl">
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-lg border border-[var(--anime-edge)] bg-[var(--anime-paper)] p-1.5 focus-within:border-[var(--anime-accent-ink)] transition-colors">
-                <div className="flex flex-1 items-center gap-2.5 px-3 min-w-0">
-                  <Link2 className="h-4 w-4 text-[var(--anime-muted)] shrink-0" aria-hidden="true" />
-                  <input
-                    ref={inputRef}
-                    id="video-link-input"
-                    type="url"
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://vt.tiktok.com/..."
-                    aria-label="Tautan video atau template"
-                    className="w-full min-h-[40px] bg-transparent py-1.5 text-sm text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={resolving}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-[var(--anime-mint)] px-5 py-2 text-sm font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {resolving ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      <span>
-                        {queueStatus && queueStatus.position > 0
-                          ? `Antrean #${queueStatus.position}`
-                          : 'Memproses…'}
-                      </span>
-                    </>
-                  ) : (
-                    <span>Buka Template</span>
-                  )}
-                </button>
-              </div>
+            <div className="mt-2">
+              <TypeGarden />
+            </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[var(--anime-muted)]">
-                <span>TikTok · CapCut · Alight Motion</span>
-                <button
-                  type="button"
-                  onClick={handleUseSample}
-                  disabled={resolving}
-                  className="font-semibold text-[var(--anime-accent-ink)] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
-                >
-                  Contoh link
-                </button>
+            <p className="mt-3 max-w-xl text-[13.5px] leading-relaxed text-[var(--anime-secondary)] sm:text-[15px]">
+              Tempel tautan template Alight Motion atau CapCut, atau tautan video TikTok/YouTube
+              yang memuat presetnya. Viaa langsung menyiapkan editor foto dan ekspor MP4.
+            </p>
+
+            <form onSubmit={handleSubmit} className="mt-6 sm:mt-7">
+              <div
+                className={`relative overflow-hidden rounded-xl border bg-[var(--anime-paper)] p-2.5 transition-colors sm:p-3 ${
+                  busy
+                    ? 'border-[var(--anime-accent-ink)]'
+                    : 'border-[var(--anime-rule)] focus-within:border-[var(--anime-accent-ink)]'
+                }`}
+              >
+                {busy && <span className="viaa-sweep" aria-hidden="true" />}
+
+                <div className="flex items-center justify-between gap-3 px-1.5 pb-2.5">
+                  <label
+                    htmlFor="video-link-input"
+                    className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-[var(--anime-muted)]"
+                  >
+                    Tautan template
+                  </label>
+                  <span className="truncate font-mono text-[10.5px] text-[var(--anime-muted)]">
+                    TikTok · CapCut · Alight Motion
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="flex min-h-[52px] flex-1 items-center gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] px-3.5 transition-colors focus-within:border-[var(--anime-accent-ink)]">
+                    <Link2
+                      className="h-4 w-4 shrink-0 text-[var(--anime-muted)]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      ref={inputRef}
+                      id="video-link-input"
+                      type="text"
+                      inputMode="url"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={urlInput}
+                      onChange={(e) => setUrlInput(e.target.value)}
+                      placeholder="https://alightcreative.com/am/share/u/…/p/…"
+                      aria-label="Tautan template atau video"
+                      aria-describedby="resolver-hint"
+                      className="h-[52px] w-full min-w-0 bg-transparent text-[14.5px] text-[var(--anime-ink)] placeholder:text-[var(--anime-muted)] focus:outline-none sm:text-[15px]"
+                    />
+                    {urlInput.length > 0 && !busy && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUrlInput('');
+                          setError(null);
+                          setResult(null);
+                          inputRef.current?.focus();
+                        }}
+                        aria-label="Kosongkan kolom tautan"
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--anime-muted)] transition-colors hover:bg-[var(--anime-raised)] hover:text-[var(--anime-ink)]"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  <motion.button
+                    type="submit"
+                    disabled={busy}
+                    whileTap={reduceMotion || busy ? undefined : { scale: 0.97 }}
+                    transition={{ duration: 0.12 }}
+                    className="inline-flex h-[52px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--anime-mint)] px-6 text-sm font-semibold text-[var(--anime-mint-dark)] transition-colors hover:bg-[var(--anime-mint-hover)] disabled:cursor-progress"
+                  >
+                    {busy ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        <span className="tabular-nums">{buttonLabel}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Search className="h-4 w-4" aria-hidden="true" />
+                        <span>Cari</span>
+                      </>
+                    )}
+                  </motion.button>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-1.5">
+                  <button
+                    type="button"
+                    onClick={handleUseSample}
+                    disabled={busy}
+                    className="text-[11.5px] font-semibold text-[var(--anime-accent-ink)] underline-offset-4 transition-colors hover:underline disabled:opacity-60"
+                  >
+                    Coba contoh tautan
+                  </button>
+                  <span id="resolver-hint" className="text-[11px] text-[var(--anime-muted)]">
+                    Tekan Enter untuk mulai mencari
+                  </span>
+                </div>
               </div>
             </form>
 
-            {/* Error state */}
+            <p
+              aria-live="polite"
+              className={`mt-2 min-h-[18px] text-[11.5px] text-[var(--anime-muted)] ${
+                stageLabel ? '' : 'opacity-0'
+              }`}
+            >
+              {stageLabel || 'Siap mencari'}
+            </p>
+
             {error && (
               <div
                 role="alert"
-                className="mt-4 flex max-w-xl items-start gap-2.5 rounded-lg border border-[var(--anime-error)]/40 bg-[var(--anime-error-wash)] px-3.5 py-2.5 text-xs text-[var(--anime-error)]"
+                className="mt-3 flex items-start gap-2.5 rounded-lg border border-[var(--anime-error)]/40 bg-[var(--anime-error-wash)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--anime-error)]"
               >
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{error}</span>
               </div>
             )}
 
-            {/* Resolved Result */}
-            {resolved && (
+            {result?.kind === 'template' && (
               <div
                 data-testid="resolved-result-panel"
-                className="mt-5 max-w-xl rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-4"
+                className="mt-4 rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-4"
               >
-                {resolved.post && (
-                  <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--anime-rule)]">
+                <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-[var(--anime-muted)]">
+                  Beberapa proyek di paket ini
+                </p>
+                {result.title && (
+                  <p className="mt-1 text-sm font-semibold text-[var(--anime-ink)]">
+                    {result.title}
+                  </p>
+                )}
+                <ul className="mt-3 space-y-2">
+                  {result.templates.map((variant) => (
+                    <li key={variant.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenTemplate(variant.id)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] px-3 py-2.5 text-left transition-colors hover:border-[var(--anime-accent-ink)]"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-[var(--anime-ink)]">
+                            {variant.title}
+                          </span>
+                          {variant.ratio && (
+                            <span className="font-mono text-[11px] text-[var(--anime-muted)]">
+                              {variant.ratio}
+                            </span>
+                          )}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 shrink-0 text-[var(--anime-accent-ink)]"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {result?.kind === 'social' && (
+              <div
+                data-testid="resolved-result-panel"
+                className="mt-4 rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] p-4"
+              >
+                {result.data.post && (
+                  <div className="flex items-start justify-between gap-3 border-b border-[var(--anime-rule)] pb-3">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-[var(--anime-muted)]">
-                        <span className="capitalize font-semibold text-[var(--anime-ink)]">
-                          {resolved.post.platform}
+                      <div className="flex items-center gap-2 text-[11px] text-[var(--anime-muted)]">
+                        <span className="font-semibold capitalize text-[var(--anime-ink)]">
+                          {result.data.post.platform}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>{resolved.post.author}</span>
+                        <span className="truncate">{result.data.post.author}</span>
                       </div>
-                      <p className="mt-1 text-sm font-medium text-[var(--anime-ink)] line-clamp-2">
-                        {resolved.post.title}
+                      <p className="mt-1 line-clamp-2 text-sm font-medium text-[var(--anime-ink)]">
+                        {result.data.post.title}
                       </p>
                     </div>
-                    {resolved.post.url && (
+                    {result.data.post.url && (
                       <a
-                        href={resolved.post.url}
+                        href={result.data.post.url}
                         target="_blank"
                         rel="noreferrer noopener"
                         aria-label="Lihat video asli"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--anime-rule)] text-[var(--anime-muted)] hover:text-[var(--anime-ink)] shrink-0"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--anime-rule)] text-[var(--anime-muted)] transition-colors hover:text-[var(--anime-ink)]"
                       >
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
@@ -203,52 +398,40 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                   </div>
                 )}
 
-                {resolved.presets?.length > 0 && (
-                  <div className="mt-3 space-y-2.5">
-                    {resolved.presets.map((preset) => {
+                {result.data.presets?.length > 0 && (
+                  <ul className="mt-3 space-y-2.5">
+                    {result.data.presets.map((preset) => {
                       const templateId = preset.existing_template?.id;
                       const isBusy = importingId === preset.id;
                       return (
-                        <div
+                        <li
                           key={preset.id}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] p-3"
+                          className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--anime-rule)] bg-[var(--anime-night)] p-3 sm:flex-row sm:items-center"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex min-w-0 items-center gap-3">
                             {templateId && (
-                              <div className="h-12 w-9 overflow-hidden rounded border border-[var(--anime-rule)] bg-[var(--anime-raised)] shrink-0">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
+                              <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded border border-[var(--anime-rule)] bg-[var(--anime-raised)]">
+                                <TemplateCover
                                   src={getTemplateCoverUrl(templateId)}
                                   alt={preset.title}
-                                  className="h-full w-full object-cover"
                                 />
                               </div>
                             )}
                             <div className="min-w-0">
-                              <h3 className="text-sm font-semibold text-[var(--anime-ink)] truncate">
+                              <h3 className="truncate text-sm font-semibold text-[var(--anime-ink)]">
                                 {preset.title}
                               </h3>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--anime-muted)]">
-                                <span>
-                                  {preset.app === 'alight-motion' ? 'Alight Motion' : 'CapCut'}
-                                </span>
-                                {preset.existing_template?.ratio && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono tabular-nums">
-                                      {preset.existing_template.ratio}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
+                              <p className="mt-0.5 text-[11px] text-[var(--anime-muted)]">
+                                {preset.app === 'alight-motion' ? 'Alight Motion' : 'CapCut'}
+                                {preset.label ? ` · ${preset.label}` : ''}
+                              </p>
                             </div>
                           </div>
-
                           <button
                             type="button"
-                            disabled={isBusy}
                             onClick={() => handleSelectPreset(preset)}
-                            className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] hover:bg-[var(--anime-mint-hover)] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                            disabled={isBusy}
+                            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-md bg-[var(--anime-mint)] px-4 py-2 text-xs font-semibold text-[var(--anime-mint-dark)] transition-colors hover:bg-[var(--anime-mint-hover)] disabled:opacity-60"
                           >
                             {isBusy ? (
                               <>
@@ -262,30 +445,34 @@ export function LinkResolverHero({ inputRef, onOpenTemplate }: LinkResolverHeroP
                               </>
                             )}
                           </button>
-                        </div>
+                        </li>
                       );
                     })}
-                  </div>
+                  </ul>
                 )}
               </div>
             )}
           </div>
 
-          {/* Right column: Aomi Mascot illustration (from AomiXplorer/Scraper) */}
-          <div className="lg:col-span-5 flex justify-center lg:justify-end">
-            <figure className="relative flex flex-col items-center">
+          {/* Right: mascot stays, framed instead of floating */}
+          <div className="lg:col-span-5">
+            <figure className="mx-auto flex w-full max-w-[340px] flex-col items-center rounded-xl border border-[var(--anime-rule)] bg-[var(--anime-paper)] px-4 pb-3.5 pt-3 lg:ml-auto lg:mr-0">
+              <figcaption className="flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--anime-muted)]">
+                <span>Maskot</span>
+                <span>Aomi</span>
+              </figcaption>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/mascot/aomi-complete.webp"
-                alt="Maskot Aomi berjaket mint dengan pita pink"
+                alt="Maskot Aomi berjaket dengan pita pink"
                 width={410}
                 height={615}
-                className="aomi-mascot-mask h-[280px] sm:h-[360px] lg:h-[420px] w-auto object-contain select-none"
+                className="aomi-mascot-mask mt-1 h-[250px] w-auto select-none object-contain sm:h-[300px] lg:h-[330px]"
               />
-              <figcaption className="mt-1 border-l-2 border-[var(--anime-rose)] pl-3 text-xs text-[var(--anime-muted)] self-end">
-                <span className="block font-semibold text-[var(--anime-rose-ink)]">Aomi</span>
-                <span>Viaa Studio</span>
-              </figcaption>
+              <p className="mt-1.5 w-full border-t border-[var(--anime-rule)] pt-2.5 text-[11px] leading-relaxed text-[var(--anime-muted)]">
+                <span className="font-semibold text-[var(--anime-rose-ink)]">Aomi</span> menemani
+                antrean render. Tempel tautan, ganti foto, ekspor MP4.
+              </p>
             </figure>
           </div>
         </div>

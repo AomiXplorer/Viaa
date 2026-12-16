@@ -1,5 +1,4 @@
-import type { Metadata } from 'next';
-import Script from 'next/script';
+import type { Metadata, Viewport } from 'next';
 import {
   Bricolage_Grotesque,
   Nunito_Sans,
@@ -54,10 +53,16 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  themeColor: '#0c0909',
+  colorScheme: 'dark',
+};
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="id"
+      data-theme="dark"
       suppressHydrationWarning
       className={`${title.variable} ${body.variable} ${mono.variable} ${garden.variable}`}
     >
@@ -65,9 +70,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         className="min-h-screen flex flex-col bg-[var(--anime-night)] text-[var(--anime-ink)] antialiased"
         suppressHydrationWarning
       >
-        <Script id="aomi-theme-init" strategy="beforeInteractive">
-          {`try{document.documentElement.dataset.theme=localStorage.getItem('aomi-theme')==='dark'?'dark':'light'}catch{document.documentElement.dataset.theme='light'}`}
-        </Script>
         {children}
       </body>
     </html>

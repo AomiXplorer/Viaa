@@ -871,7 +871,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                   ? 'auto'
                   : '100%',
             }}
-            className="relative mx-auto flex items-center justify-center overflow-hidden rounded-lg bg-[#0B0D12] border border-[var(--anime-rule)] max-w-full"
+            className="relative mx-auto flex items-center justify-center overflow-hidden rounded-lg bg-[var(--anime-night)] border border-[var(--anime-rule)] max-w-full"
           >
             {previewFallbackVideo ? (
               meta.preview ? (
@@ -909,7 +909,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 />
                 {!previewReady && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/75 p-6 text-center">
-                    <Loader2 className="h-6 w-6 animate-spin text-[#A9E2D5]" aria-hidden="true" />
+                    <Loader2 className="h-6 w-6 animate-spin text-[var(--anime-accent-ink)]" aria-hidden="true" />
                     <p className="mt-2 text-xs text-white/90">Memuat pratinjau…</p>
                   </div>
                 )}
@@ -923,7 +923,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 {renderState?.progress !== null && renderState?.progress !== undefined && (
                   <div className="w-full max-w-[220px] h-1.5 rounded-full bg-white/20 overflow-hidden">
                     <div
-                      className="h-full w-full origin-left bg-[#A9E2D5] transition-transform duration-150"
+                      className="h-full w-full origin-left bg-[var(--anime-accent-ink)] transition-transform duration-150"
                       style={{
                         transform: `scaleX(${Math.max(0, Math.min(1, renderState.progress / 100))})`,
                       }}
@@ -1036,7 +1036,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                 </button>
               </div>
 
-              <div className="mt-4 flex justify-center rounded-lg bg-[#0B0D12] p-3 border border-[var(--anime-rule)]">
+              <div className="mt-4 flex justify-center rounded-lg bg-[var(--anime-night)] p-3 border border-[var(--anime-rule)]">
                 <video
                   data-testid="exported-video-preview"
                   src={downloadInfo.objectUrl}
@@ -1142,7 +1142,7 @@ export function TemplateEditorStudio({ templateId, onClose }: TemplateEditorStud
                       )}
                       {isBusy && (
                         <div className="absolute inset-0 flex items-center justify-center bg-black/55">
-                          <Loader2 className="h-5 w-5 animate-spin text-[#A9E2D5]" />
+                          <Loader2 className="h-5 w-5 animate-spin text-[var(--anime-accent-ink)]" />
                         </div>
                       )}
                     </div>

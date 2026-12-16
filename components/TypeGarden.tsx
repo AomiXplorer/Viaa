@@ -24,11 +24,11 @@ export function TypeGarden() {
       const css = getComputedStyle(document.documentElement);
       const read = (key: string, fb: string) => css.getPropertyValue(key).trim() || fb;
       return {
-        red: read('--garden-flower', '#E8B7C8'),
-        blue: read('--garden-stem', '#548C78'),
-        line: read('--garden-detail', '#306B70'),
-        text: read('--garden-text', '#25322F'),
-        vein: read('--garden-vein', '#31675B'),
+        red: read('--garden-flower', '#f43f5e'),
+        blue: read('--garden-stem', '#b06a70'),
+        line: read('--garden-detail', '#e9cdc7'),
+        text: read('--garden-text', '#f4eeed'),
+        vein: read('--garden-vein', '#be123c'),
       };
     };
 
@@ -141,18 +141,6 @@ export function TypeGarden() {
     });
     io.observe(element);
 
-    const themeObs = new MutationObserver(() => {
-      const nextPalette = readPalette();
-      gardens.forEach((garden) => {
-        garden.colors = nextPalette;
-        garden.tick(33, reduced);
-      });
-    });
-    themeObs.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    });
-
     const onPrefChange = () => {
       reduced = media.matches;
       stop();
@@ -206,7 +194,6 @@ export function TypeGarden() {
       stop();
       resize.disconnect();
       io.disconnect();
-      themeObs.disconnect();
       media.removeEventListener('change', onPrefChange);
       document.removeEventListener('visibilitychange', onVisChange);
       fontSet?.removeEventListener('loadingdone', refreshFontLayout);

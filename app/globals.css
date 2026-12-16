@@ -1,66 +1,46 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
-/* Aomi Milk & Mint palette (adapted from AomiXplorer/Scraper / vierraapi.my.id) */
+/*
+ * Viaa palette — dark only, borrowed from AomiXplorer/Aznime.
+ * The neutrals are warm (rose-tinted), never pure grey, so the whole surface
+ * ladder reads as one deliberate dark theme instead of a generic invert.
+ * Token names stay `--anime-*` because every component already speaks them.
+ */
 :root {
-  --anime-night: #F5F8F5;
-  --anime-paper: #E7F2ED;
-  --anime-raised: #DCEBE3;
-  --anime-ink: #25322F;
-  --anime-secondary: #435B54;
-  --anime-muted: #526B63;
-  --anime-rule: #CADBD1;
-  --anime-edge: #6C8378;
-  --anime-mint: #A9E2D5;
-  --anime-mint-dark: #25322F;
-  --anime-mint-hover: #97D5C5;
-  --anime-lilac: #306B70;
-  --anime-rose: #E8B7C8;
-  --anime-rose-ink: #8E4F65;
-  --anime-leaf: #548C78;
-  --anime-wash: #DDF0E8;
-  --anime-cyan: #9BDCE8;
-  --anime-accent-ink: #31675B;
-  --anime-error: #9F3650;
-  --anime-error-wash: #F9E8EB;
+  --anime-night: #0c0909; /* canvas */
+  --anime-paper: #131010; /* card / surface */
+  --anime-raised: #1b1515; /* elevated surface */
+  --anime-ink: #f4eeed; /* primary text */
+  --anime-secondary: #cbc1bf; /* secondary text */
+  --anime-muted: #a49b9a; /* muted text */
+  --anime-rule: #2b2222; /* hairline */
+  --anime-edge: #4a4241; /* stronger border */
+
+  /* Solid accent: rose #e11d48 with near-white text (4.6:1). */
+  --anime-mint: #e11d48;
+  --anime-mint-dark: #fff5f6;
+  --anime-mint-hover: #be123c;
+  /* Small accent text on dark: #e11d48 only reaches 4.2:1, this reaches 5.2:1. */
+  --anime-lilac: #f43f5e;
+  --anime-accent-ink: #f43f5e;
+
+  --anime-rose: #f7a3b4;
+  --anime-rose-ink: #f9b3c1;
+  --anime-leaf: #b06a70;
+  --anime-wash: #241417;
+  --anime-cyan: #f0cbc4;
+  --anime-error: #fda4af;
+  --anime-error-wash: #2b1216;
   --anime-clear: transparent;
   --anime-mask: #ffffff;
-  --ui-backdrop: rgba(20, 44, 38, 0.42);
+  --ui-backdrop: rgba(6, 4, 4, 0.78);
 
-  --garden-flower: var(--anime-rose);
+  /* Type Garden headline: same rose family, so the flowers never fight the UI. */
+  --garden-flower: var(--anime-lilac);
   --garden-stem: var(--anime-leaf);
-  --garden-detail: var(--anime-lilac);
+  --garden-detail: #e9cdc7;
   --garden-text: var(--anime-ink);
-  --garden-vein: var(--anime-accent-ink);
-
-  color-scheme: light;
-}
-
-html[data-theme="dark"] {
-  --anime-night: #0B0D12;
-  --anime-paper: #12151D;
-  --anime-raised: #1B202B;
-  --anime-ink: #F2F3F7;
-  --anime-secondary: #C8CDD7;
-  --anime-muted: #9299A8;
-  --anime-rule: #303744;
-  --anime-edge: #657084;
-  --anime-mint: #A9E2D5;
-  --anime-mint-dark: #0B0D12;
-  --anime-mint-hover: #BFEADF;
-  --anime-lilac: #9BDCE8;
-  --anime-rose: #E8B7C8;
-  --anime-rose-ink: #E8B7C8;
-  --anime-leaf: #A9E2D5;
-  --anime-wash: #1A302D;
-  --anime-cyan: #9BDCE8;
-  --anime-accent-ink: #A9E2D5;
-  --anime-error: #FFB3BC;
-  --anime-error-wash: #3D2633;
-  --anime-clear: transparent;
-  --anime-mask: #ffffff;
-  --ui-backdrop: rgba(5, 7, 11, 0.72);
+  --garden-vein: #be123c;
 
   color-scheme: dark;
 }
@@ -83,6 +63,7 @@ html {
   scrollbar-gutter: stable;
   background-color: var(--anime-night);
   color: var(--anime-ink);
+  color-scheme: dark;
 }
 
 body {
@@ -102,8 +83,8 @@ h4 {
 }
 
 ::selection {
-  background: var(--anime-lilac);
-  color: var(--anime-night);
+  background: var(--anime-mint);
+  color: var(--anime-mint-dark);
 }
 
 :focus-visible {
@@ -169,20 +150,64 @@ h4 {
   -webkit-mask-image: linear-gradient(to bottom, #ffffff 88%, transparent 100%);
 }
 
+/*
+ * Search-in-progress sweep. One thin line travelling across the resolver
+ * panel: it is the only moving decoration on the page and it means "working".
+ */
+.viaa-sweep {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--anime-mint) 45%,
+    var(--anime-lilac) 55%,
+    transparent 100%
+  );
+  animation: viaa-sweep 1.15s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes viaa-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Cover art while the template thumbnail is still downloading. */
+.viaa-cover {
+  transition:
+    filter 420ms ease-out,
+    opacity 420ms ease-out,
+    transform 620ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .viaa-cover {
+    filter: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }
 
 /* Subtle theme scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;

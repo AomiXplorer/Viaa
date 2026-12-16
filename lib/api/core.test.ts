@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateAndDetectUrl } from './videoResolver';
+import { localizeUpstreamError, parseTemplateLink } from './linkParser';
 import { computeCenterCrop, computeCropFromPanZoom } from './photoUpload';
 import { reorderSlotOrder } from './editorConfig';
 import { computeExportConfig, getAvailableResolutions } from './renderClient';
@@ -83,4 +84,56 @@ test('sanitizeDownloadFilename and formatBytes format output cleanly', () => {
   assert.equal(sanitizeDownloadFilename('cr sup guanteng🗿👍'), 'cr-sup-guanteng.mp4');
   assert.equal(sanitizeDownloadFilename('   '), 'viaa-export.mp4');
   assert.equal(formatBytes(1_572_864), '1.50 MB');
+});
+
+test('parseTemplateLink routes CapCut/Alight Motion links to the importer', () => {
+  const am = parseTemplateLink('https://alightcreative.com/am/share/u/abc/p/123');
+  assert.equal(am?.kind, 'template');
+  assert.equal(am?.app, 'alight-motion');
+  assert.equal(am?.url, 'https://alightcreative.com/am/share/u/abc/p/123');
+  assert.equal(am?.incomplete, undefined);
+
+  const capcut = parseTemplateLink(
+    'https://www.capcut.com/template-detail/7279388914389978375?region=ID',
+  );
+  assert.equal(capcut?.kind, 'template');
+  assert.equal(capcut?.app, 'capcut');
+  assert.equal(capcut?.url, 'https://www.capcut.com/template-detail/7279388914389978375');
+
+  const bareCapcutId = parseTemplateLink('7279388914389978375');
+  assert.equal(bareCapcutId, null);
+});
+
+test('parseTemplateLink flags Alight Motion share links without a /p/ segment', () => {
+  const short = parseTemplateLink('https://alightcreative.com/am/share/u/eDBt');
+  assert.equal(short?.kind, 'template');
+  assert.equal(short?.app, 'alight-motion');
+  assert.equal(short?.incomplete, 'alight-motion');
+});
+
+test('parseTemplateLink routes TikTok and YouTube posts to the resolver', () => {
+  const tiktok = parseTemplateLink('https://vt.tiktok.com/ZSGPR3TK9/');
+  assert.equal(tiktok?.kind, 'social');
+  assert.equal(tiktok?.platform, 'tiktok');
+
+  const fromText = parseTemplateLink('cek preset di sini https://www.tiktok.com/@aomi/video/7279388914389978375 👍');
+  assert.equal(fromText?.kind, 'social');
+  assert.equal(fromText?.platform, 'tiktok');
+  assert.equal(fromText?.url, 'https://www.tiktok.com/@aomi/video/7279388914389978375');
+
+  const youtube = parseTemplateLink('https://youtu.be/dQw4w9WgXcQ');
+  assert.equal(youtube?.kind, 'social');
+  assert.equal(youtube?.platform, 'youtube');
+  assert.equal(youtube?.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+
+  const unknown = parseTemplateLink('https://example.com/bukan-template');
+  assert.equal(unknown, null);
+});
+
+test('localizeUpstreamError translates the resolver-only rejection', () => {
+  assert.match(
+    localizeUpstreamError('Paste a valid TikTok or YouTube video link.', 'fallback'),
+    /bukan video TikTok\/YouTube/i,
+  );
+  assert.equal(localizeUpstreamError(undefined, 'fallback'), 'fallback');
 });

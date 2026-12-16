@@ -23,6 +23,9 @@ export function checkRateLimit(
   windowMs = 60_000,
 ): { allowed: boolean; remaining: number; resetAt: number } {
   const now = Date.now();
+  // Each limit gets its own bucket. Without this, a grid of 24 cover images
+  // would drain the much smaller resolver/import budget for the same visitor.
+  const bucketKey = `${clientKey}:${limit}:${windowMs}`;
   if (rateStore.size >= MAX_RATE_ENTRIES) {
     // Prune expired entries first, then oldest if still full
     for (const [k, v] of rateStore.entries()) {
@@ -34,10 +37,10 @@ export function checkRateLimit(
     }
   }
 
-  const existing = rateStore.get(clientKey);
+  const existing = rateStore.get(bucketKey);
   if (!existing || existing.resetAt <= now) {
     const fresh = { count: 1, resetAt: now + windowMs };
-    rateStore.set(clientKey, fresh);
+    rateStore.set(bucketKey, fresh);
     return { allowed: true, remaining: limit - 1, resetAt: fresh.resetAt };
   }
 
